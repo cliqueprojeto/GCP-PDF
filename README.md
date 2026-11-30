@@ -38,6 +38,7 @@ Os arquivos ficam **sempre no seu computador**: sem conta, sem envio para servid
 
 | Versão | Destaques |
 |---|---|
+| **0.15.0** | Prévia de impressão por folha, controle de papel, margens e escala, contraste revisado nos seis temas e melhor reconhecimento dos modos de cor do scanner no Linux |
 | **0.14.1** | Conversões para Word e PowerPoint sem textos sobrepostos em tabelas e formulários; páginas escaneadas com OCR antigo viram texto editável; no Android, o toque posiciona o cursor na edição e a tela Organizar rola com o dedo |
 | **0.14.0** | **GCP-PDF para Android** (celular e tablet); assinaturas **ICP-Brasil e gov.br** reconhecidas em qualquer sistema; novo carimbo de assinatura com SHA-256; OCR oferecido na conversão de PDFs escaneados; interface completa em inglês e espanhol |
 | **0.13.2** | **Converter para PDF** também converte PowerPoint (`.pptx`) sem Office nem LibreOffice; planilhas e documentos do Word mais fiéis |
@@ -71,6 +72,7 @@ O histórico completo está em [HISTORICO.md](HISTORICO.md).
 ### 🗂️ Organizar e formulários
 
 - **Páginas**: girar, excluir, extrair, copiar, colar e reordenar arrastando; combinar vários arquivos e dividir em partes; numeração de páginas e **Bates**.
+- **Imprimir no computador**: prévia por folha com A4 e margem de 10 mm por padrão, orientação, formatos de papel predefinidos e personalizados, escala e até 16 páginas por folha.
 - **Criar e digitalizar**: PDFs em branco com papel e orientação; digitalização por scanner com **OCR local** automático ([detalhes](docs/digitalizacao.md)).
 - **Formulários**: preenchimento com máscaras para CPF, CNPJ, CEP, telefone, data e reais; criação de campos (texto, data, seleção, lista, imagem, assinatura e botões com ações); reconhecimento automático e exportação em CSV.
 
@@ -141,7 +143,7 @@ Sem FUSE, extraia o AppImage com `./arquivo.AppImage --appimage-extract` e execu
 <details>
 <summary><b>Atualizações</b></summary>
 
-O programa verifica atualizações ao abrir (frequência em **Configurações › Atualizações**). No Windows, o instalador é conferido pelo SHA-256 e executado automaticamente; no Linux e no macOS, o aviso abre o download certo; no Arch, BigLinux e Manjaro, as atualizações chegam também pelo pacman e pelo Pamac.
+O programa verifica atualizações ao abrir (frequência em **Configurações › Atualizações**). No Windows, o instalador é conferido pelo SHA-256 e executado automaticamente; no Linux, no macOS e no Android, o aviso abre a release para baixar o pacote correspondente; no Arch, BigLinux e Manjaro, as atualizações chegam também pelo pacman e pelo Pamac.
 </details>
 
 <details>
@@ -170,7 +172,7 @@ sha256sum -c SHA256SUMS-linux-macOS.txt --ignore-missing
 
 ## 🖼️ Telas
 
-> Capturas do aplicativo em tema escuro.
+> Capturas do aplicativo em temas claros e escuros com documentos de demonstração.
 
 | Editar | Comentários |
 |---|---|
@@ -183,8 +185,11 @@ sha256sum -c SHA256SUMS-linux-macOS.txt --ignore-missing
 | <img src="docs/screenshots/08-proteger.png" alt="Proteger" /> | <img src="docs/screenshots/09-revisar.png" alt="Revisar" /> |
 | **Exibição** | **Assistente de IA** |
 | <img src="docs/screenshots/10-exibicao.png" alt="Exibição" /> | <img src="docs/screenshots/11-ia.png" alt="Assistente de IA" /> |
-| **Assinatura por imagem** | |
-| <img src="docs/screenshots/12-assinatura-importada.png" alt="Assinatura por imagem com remoção de fundo" /> | |
+| **Assinatura por imagem** | **Impressão** |
+| <img src="docs/screenshots/12-assinatura-importada.png" alt="Assinatura por imagem com remoção de fundo" /> | <img src="docs/screenshots/13-impressao.png" alt="Impressão em A4 paisagem com duas páginas por folha" /> |
+
+
+<img src="docs/screenshots/14-digitalizacao.png" width="900" alt="Assistente de digitalização com duas páginas de demonstração e OCR" />
 
 ## 🔐 Segurança e privacidade
 

@@ -1,5 +1,5 @@
 import {applyTheme, ThemeWelcome} from './Themes';
-import {themeMode} from '../shared/themes';
+import {alternateTheme, themeMode} from '../shared/themes';
 import {t as translateUi} from "./i18n";
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import appIconUrl from "../../assets/icon.svg?url";
@@ -477,7 +477,7 @@ export default function App() {
     reading: () => startReading(),
     fullscreen: () => toggleFullscreen(),
     sidebar: () => setSideOpen((open) => !open),
-    theme: () => void perform(() => window.gcp.setTheme(themeMode(workspace.theme) === "light" ? "dark" : "light")),
+    theme: () => void perform(() => window.gcp.setTheme(alternateTheme(workspace.theme))),
     compareFiles: () => { if (active) { setCompareFirst(active.id); setModal("compare"); } },
     stats: () => setModal("stats"),
     properties: () => setModal("properties"),
@@ -583,7 +583,7 @@ export default function App() {
     { id: "properties", label: "Propriedades e metadados", group: "Revisar", keywords: "titulo autor assunto palavras-chave", disabled: none, run: () => setModal("properties") },
     { id: "find", label: "Pesquisar no documento", group: "Ver", shortcut: "Ctrl+F", disabled: none, run: actions.find },
     { id: "ai", label: "Perguntar à IA", group: "IA", keywords: "resumo chatgpt gemini", run: actions.ai },
-    { id: "theme", label: "Alternar tema claro/escuro", group: "Ver", run: () => void perform(() => window.gcp.setTheme(themeMode(workspace.theme) === "light" ? "dark" : "light")) },
+    { id: "theme", label: "Alternar tema claro/escuro", group: "Ver", run: () => void perform(() => window.gcp.setTheme(alternateTheme(workspace.theme))) },
     { id: "settings", label: "Configurações", group: "Ver", keywords: "chave api preferencias", run: () => setModal("settings") },
     { id: "help", label: "Central de ajuda", group: "Ajuda", shortcut: "F1", run: () => { setHelpTopic(undefined); setModal("help"); } },
   ];
@@ -759,7 +759,7 @@ export default function App() {
       { id: "reading", group: "Exibição", label: "Modo leitura", icon: <MI.BookOpen size={20} />, run: startReading },
       { id: "fullscreen", group: "Exibição", label: "Tela cheia", icon: <MI.Maximize2 size={20} />, run: toggleFullscreen },
     ] : []),
-    { id: "theme", group: "Exibição", label: themeMode(workspace.theme) === "light" ? "Tema escuro" : "Tema claro", icon: themeMode(workspace.theme) === "light" ? <MI.Moon size={20} /> : <MI.Sun size={20} />, run: () => void perform(() => window.gcp.setTheme(themeMode(workspace.theme) === "light" ? "dark" : "light")) },
+    { id: "theme", group: "Exibição", label: themeMode(workspace.theme) === "light" ? "Tema escuro" : "Tema claro", icon: themeMode(workspace.theme) === "light" ? <MI.Moon size={20} /> : <MI.Sun size={20} />, run: () => void perform(() => window.gcp.setTheme(alternateTheme(workspace.theme))) },
     { id: "open", group: "Arquivos", label: "Abrir documentos", icon: <MI.FolderOpen size={20} />, run: actions.open },
     { id: "new", group: "Arquivos", label: "Novo PDF", icon: <MI.FilePlus2 size={20} />, run: actions.create },
     { id: "scan", group: "Arquivos", label: "Digitalizar com a câmera", icon: <MI.FileInput size={20} />, run: actions.scan },
@@ -885,7 +885,7 @@ export default function App() {
         <button className="publisher-link" onClick={() => void window.gcp.openExternal(SITE)}>{translateUi("Gestão Cultural Pro")}{" "}<ArrowUpRight size={12} /></button>
         <div className="window-actions">
 
-          <IconButton title={themeMode(workspace.theme) === "light" ? translateUi("Ativar tema escuro") : translateUi("Ativar tema claro")} onClick={() => void perform(() => window.gcp.setTheme(themeMode(workspace.theme) === "light" ? "dark" : "light"))}>{themeMode(workspace.theme) === "light" ? <Moon size={17} /> : <Sun size={17} />}</IconButton>
+          <IconButton title={themeMode(workspace.theme) === "light" ? translateUi("Ativar tema escuro") : translateUi("Ativar tema claro")} onClick={() => void perform(() => window.gcp.setTheme(alternateTheme(workspace.theme)))}>{themeMode(workspace.theme) === "light" ? <Moon size={17} /> : <Sun size={17} />}</IconButton>
           <IconButton title={translateUi("Central de ajuda · F1")} onClick={() => { setHelpTopic(undefined); setModal("help"); }}><HelpCircle size={17} /></IconButton>
           <IconButton title={translateUi("Configurações")} onClick={() => setModal("settings")}><Settings size={17} /></IconButton>
         </div>

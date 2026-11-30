@@ -4,7 +4,7 @@ export const PAPER_SIZES = {
 export type PaperSize = keyof typeof PAPER_SIZES;
 export interface BlankOptions { paper: PaperSize; landscape: boolean; pages: number }
 export interface ScannerDevice { id: string; name: string }
-export interface ScannerCapabilities { sources: string[]; nativeUi: boolean; description: string }
+export interface ScannerCapabilities { sources: string[]; nativeUi: boolean; description: string; colors?: ScanOptions['color'][] }
 export interface ScanOptions { device: string; source: string; dpi: number; color: 'color'|'gray'|'bw'; paper: PaperSize; nativeUi: boolean; ocr: boolean }
 export interface ScanPage { id: string; preview: string; ocr: boolean; warning?: string }
 export interface ScanSelection { id: string; rotation: number }

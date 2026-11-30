@@ -26,7 +26,7 @@ try{
  await app.evaluate(async(_electron,pngBase64)=>{
   const s=globalThis.__gcpTest.scanner,fs=process.getBuiltinModule('fs/promises'),path=process.getBuiltinModule('path'),png=Buffer.from(pngBase64,'base64');
   s.devices=async()=>[{id:'test-usb',name:'Scanner USB (simulado)'}];s.capabilities=async()=>({sources:['Mesa','Alimentador duplex'],nativeUi:false,description:'Transporte simulado para teste sem hardware.'});
-  s.execute=async(_file,args)=>{let folder;if(process.platform==='linux')folder=path.dirname(args.find(a=>a.startsWith('--batch=')).slice(8));else folder=args[args.indexOf('scan')+2];await fs.writeFile(path.join(folder,'page-0001.png'),png);return '';};
+  s.execute=async(_file,args)=>{if(args.includes('--help'))return '  --mode Color|Gray|Lineart [Color]';let folder;if(process.platform==='linux')folder=path.dirname(args.find(a=>a.startsWith('--batch=')).slice(8));else folder=args[args.indexOf('scan')+2];await fs.writeFile(path.join(folder,'page-0001.png'),png);return '';};
  },pngBase64);
  await page.getByRole('button',{name:'Digitalizar para PDF',exact:true}).click();const scan=page.getByRole('dialog',{name:'Digitalizar para PDF',exact:true});
  await scan.getByRole('button',{name:'Digitalizar',exact:true}).click();await scan.locator('.scan-card').waitFor();await scan.getByRole('button',{name:'Digitalizar mais páginas',exact:true}).waitFor({state:'visible'});

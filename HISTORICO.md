@@ -1,5 +1,13 @@
 # Histórico de versões do GCP-PDF
 
+## 0.15.0 — 30/11/2026
+
+- Impressão no computador com prévia por folha, A4 e margens de 10 mm por padrão. Escolha papel, orientação, até 16 páginas por folha, margens por lado e escala.
+- A prévia avisa quando o tamanho real ou a escala personalizada corta conteúdo na folha. Use Ajustar à área útil para reduzir páginas grandes.
+- Os seis temas têm melhor contraste nos textos, controles e botões. O atalho claro/escuro alterna entre as paletas correspondentes.
+- Digitalização no Linux passa a respeitar os modos de cor anunciados pelo scanner SANE, inclusive preto e branco quando o driver oferece saída de um bit.
+
+
 ## 0.14.1 — 24/11/2026
 
 - Conversões para Word e PowerPoint não escrevem mais textos por cima dos campos: em tabelas e formulários, rótulo e valor ficam cada um no seu lugar, com o espaçamento original das linhas.

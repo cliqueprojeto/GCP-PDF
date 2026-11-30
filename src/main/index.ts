@@ -1,3 +1,5 @@
+import {DEFAULT_PRINT_LAYOUT, printSheet, type PrintRequest} from '../shared/print-layout';
+import {printMarkup} from './print-sheet';
 import {userMessage} from '../shared/errors';
 import {launchPaths} from './launch-input';
 import {Scanner} from './scanner';
@@ -447,7 +449,7 @@ function registerIpc(){
   openFiscalXml:async view=>{const result=await openDialog(view.window,{title:'Abrir XML de nota fiscal',properties:['openFile','multiSelections'],filters:[{name:'XML de nota fiscal (NF-e, NFC-e, NFS-e)',extensions:['xml']}]});if(result.canceled||!result.filePaths.length)return;await openPaths(view,result.filePaths);},
   newDocument:async(view,options)=>activate(view,await store.add(await createDocument(options),'Sem título.pdf')),
   listScanners:()=>scanner.devices(),
-  scannerCapabilities:(_view,id)=>scanner.capabilities(id),
+  scannerCapabilities:(_view,id,source)=>scanner.capabilities(id,undefined,source),
   scannedPages:view=>scanner.list(view.window.id),
   removeScannedPage:(view,id)=>scanner.remove(view.window.id,id),
   cancelScan:view=>scanner.cancel(view.window.id),
@@ -911,28 +913,36 @@ function registerIpc(){
   },
   documentStats:async(view,id)=>{own(view,id);action(view,'progress:Analisando o documento…');try{return await documentStats(await store.materialize(id),(done,total)=>action(view,`progress:Analisando página ${done} de ${total}…`));}finally{action(view,'progress:');}},
   listPrinters:async view=>(await view.window.webContents.getPrintersAsync()).map(p=>({name:p.name,displayName:p.displayName||p.name,isDefault:!!(p as {isDefault?:boolean}).isDefault})),
-  /** Prints exactly what the preview showed: the chosen pages rendered at print resolution, sent to the chosen printer. */
-  printPages:async(view,id,input:{pages:number[];printer?:string;copies?:number;color?:boolean;duplex?:'simplex'|'longEdge'|'shortEdge';quality?:'normal'|'high'})=>{
+  printPreview:async(view,id,pages:number[])=>{
+   const count=own(view,id).model.pages.length;
+   if(!Array.isArray(pages)||!pages.length||pages.length>16||pages.some(p=>!Number.isInteger(p)||p<0||p>=count))throw new Error('Escolha as páginas a imprimir.');
+   return renderPdfPages(await store.materialize(id),pages,75,()=>{});
+  },
+  printPages:async(view,id,input:PrintRequest)=>{
    const doc=own(view,id),count=doc.model.pages.length;
    if(!Array.isArray(input?.pages)||!input.pages.length||input.pages.some(p=>!Number.isInteger(p)||p<0||p>=count))throw new Error('Escolha as páginas a imprimir.');
    const printers=await view.window.webContents.getPrintersAsync();
    if(input.printer&&!printers.some(p=>p.name===input.printer))throw new Error('A impressora escolhida não está mais disponível.');
    const copies=Math.max(1,Math.min(99,Math.floor(Number(input.copies)||1)));
+   const layout=input.layout??DEFAULT_PRINT_LAYOUT,sheet=printSheet(layout);
    const folder=await mkdtemp(join(app.getPath('temp'),'gcp-pdf-print-'));
    const cleanup=()=>rm(folder,{recursive:true,force:true,maxRetries:3,retryDelay:200}).catch(()=>{});
    try{
     await privateDirectory(folder);
     action(view,'progress:Preparando a impressão…');
     const pages=await renderPdfPages(await store.materialize(id),input.pages,input.quality==='high'?300:200,(done,total)=>action(view,`progress:Preparando página ${done} de ${total} para impressão…`));
-    const css=pages.map((p,i)=>`@page p${i}{size:${p.width.toFixed(2)}pt ${p.height.toFixed(2)}pt;margin:0}.p${i}{page:p${i};width:${p.width.toFixed(2)}pt;height:${p.height.toFixed(2)}pt}`).join('');
     for(const [i,p] of pages.entries())await writeFile(join(folder,`p${i}.png`),p.bytes,{flag:'wx',mode:0o600});
-    const html=`<!doctype html><meta charset="utf-8"><style>html,body{margin:0;padding:0}div{break-after:page;overflow:hidden}div:last-child{break-after:auto}img{display:block;width:100%;height:100%;object-fit:contain}${input.color===false?'img{filter:grayscale(1)}':''}${css}</style>${pages.map((_,i)=>`<div class="p${i}"><img src="p${i}.png"></div>`).join('')}`;
-    await writeFile(join(folder,'impressao.html'),html,{flag:'wx',mode:0o600});
+    await writeFile(join(folder,'impressao.html'),printMarkup(pages,sheet,layout.perSheet,input.color!==false),{flag:'wx',mode:0o600});
     const printWindow=new BrowserWindow({show:false,parent:view.window,webPreferences:{sandbox:true,contextIsolation:true,nodeIntegration:false,javascript:false}});
-    printWindow.on('closed',()=>void cleanup());
-    await printWindow.loadFile(join(folder,'impressao.html'));
-    action(view,'progress:Enviando para a impressora…');
-    await new Promise<void>((done,fail)=>printWindow.webContents.print({silent:true,printBackground:true,deviceName:input.printer||undefined,copies,color:input.color!==false,duplexMode:input.duplex??'simplex',margins:{marginType:'none'},preferCSSPageSize:true} as Electron.WebContentsPrintOptions,(ok,reason)=>{printWindow.close();if(ok||reason==='cancelled')done();else fail(new Error(`A impressora recusou o trabalho (${reason}).`));}));
+    try{
+     await printWindow.loadFile(join(folder,'impressao.html'));
+     action(view,'progress:Enviando para a impressora…');
+     const pageSize={width:Math.round(Math.min(sheet.widthMm,sheet.heightMm)*1000),height:Math.round(Math.max(sheet.widthMm,sheet.heightMm)*1000)};
+     await new Promise<void>((done,fail)=>printWindow.webContents.print({
+      silent:true,printBackground:true,deviceName:input.printer||undefined,copies,color:input.color!==false,
+      duplexMode:input.duplex??'simplex',margins:{marginType:'none'},pageSize,landscape:layout.landscape,scaleFactor:100,
+     },(ok,reason)=>{if(ok||reason==='cancelled')done();else fail(new Error(`A impressora recusou o trabalho (${reason}).`));}));
+    }finally{if(!printWindow.isDestroyed())printWindow.destroy();await cleanup();}
    }catch(error){await cleanup();throw error;}finally{action(view,'progress:');}
   },
   printDocument:async(view,id)=>{

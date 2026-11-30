@@ -10,3 +10,14 @@ export const THEMES = [
 export type Theme = typeof THEMES[number]['id'];
 export function isTheme(value: unknown): value is Theme { return THEMES.some(theme => theme.id === value); }
 export function themeMode(value: Theme): 'light' | 'dark' { return THEMES.find(theme => theme.id === value)!.mode; }
+
+
+const oppositeThemes: Record<Theme, Theme> = {
+  light: 'dark', dark: 'light',
+  'light-ocean': 'dark-ocean', 'dark-ocean': 'light-ocean',
+  'light-sand': 'dark-forest', 'dark-forest': 'light-sand',
+};
+
+export function alternateTheme(value: Theme): Theme {
+  return oppositeThemes[value];
+}

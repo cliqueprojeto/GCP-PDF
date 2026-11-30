@@ -30,6 +30,13 @@ npm.cmd run publicar -- grande
 
 **Correção** aumenta o último número, como `0.3.4 → 0.3.5`. **Melhoria** aumenta o número do meio, como `0.3.4 → 0.4.0`. **Grande** inicia uma nova versão principal, como `0.3.4 → 1.0.0`.
 
+## Distribuir para todos os sistemas
+
+Depois de preparar o número da versão e a entrada em `assets/novidades.json`, use o workflow **Publicar versão (Windows, Linux e macOS)** com a etiqueta da versão e o commit correspondente. Ele cria a release com o instalador Windows e o manifesto `atualizacao.json`. Depois anexa os pacotes Linux e macOS e os respectivos SHA-256.
+
+- **Arch, BigLinux e Manjaro** — depois de o DEB estar publicado, prepare e confirme a receita com o digest do DEB. Execute o workflow **Pacote Arch Linux e receita AUR** para anexar o pacote à versão e atualizar o canal pacman. [Instruções de empacotamento](../packaging/archlinux/README.md)
+- **Android** — gere os APKs com a mesma chave usada na versão instalada. Anexe o APK universal, os APKs por arquitetura e `SHA256SUMS-Android.txt` à mesma versão. O atualizador procura o nome do APK universal. [Instruções do Android](../android/README.md)
+
 ## Fazer um ensaio sem publicar
 
 ```powershell

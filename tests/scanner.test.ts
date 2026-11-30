@@ -4,9 +4,9 @@ import {writeFile,access} from 'node:fs/promises';
 import {join} from 'node:path';
 import {PDFDocument} from 'pdf-lib';
 import {createCanvas} from '@napi-rs/canvas';
-import {Scanner,scanImageSize,saneDevices,saneSources,saneArguments} from '../src/main/scanner';
+import {Scanner,scanImageSize,saneDevices,saneSources,saneModes,saneArguments} from '../src/main/scanner';
 import {createDocument} from '../src/main/blank-document';
-import {scanOptions,blankOptions,type ScanOptions} from '../src/shared/scanner';
+import {PAPER_SIZES,scanOptions,blankOptions,type ScanOptions} from '../src/shared/scanner';
 import {DocumentStore} from '../src/main/store';
 const options:ScanOptions={device:'usb:001',source:'Flatbed',dpi:300,color:'color',paper:'A4',nativeUi:false,ocr:true};
 function fixture(scan?:(args:string[],signal?:AbortSignal)=>Promise<string>){
@@ -57,3 +57,51 @@ test('driver errors after a completed page keep the page with a partial-acquisit
 test('PNG dimensions reject malformed and expanding input before raster allocation',()=>{
  const b=Buffer.alloc(33);Buffer.from([137,80,78,71,13,10,26,10]).copy(b);b.writeUInt32BE(13,8);b.write('IHDR',12);b.writeUInt32BE(100,16);b.writeUInt32BE(200,20);assert.deepEqual(scanImageSize(b),{width:100,height:200});b.writeUInt32BE(1000000,16);assert.throws(()=>scanImageSize(b),/50 megapixels/);assert.throws(()=>scanImageSize(Buffer.from('not PNG')),/inválida/);
 });
+
+
+test('SANE maps colour aliases and selects a one-bit grayscale depth when required',()=>{
+ const help='  --mode Colour|Grey [Grey]\n  --depth 1|8|16 [8]\n  --source Flatbed|ADF Duplex [Flatbed]';
+ const modes=saneModes(help);
+ assert.deepEqual(modes,{color:{name:'Colour'},gray:{name:'Grey'},bw:{name:'Grey',depth:1}});
+ const args=saneArguments({...options,color:'bw',source:'ADF Duplex',paper:'A3',dpi:150},'/tmp/test',modes);
+ assert.deepEqual(args.slice(-12),['--source','ADF Duplex','--mode','Grey','--depth','1','--resolution','150','-x','297','-y','420']);
+ assert.ok(args.includes('--batch-count=2'));
+ assert.throws(()=>saneArguments({...options,color:'bw'},'/tmp/test',saneModes('  --mode Color|Gray [Gray]')),/não é oferecido/);
+ assert.deepEqual(saneModes('  --mode Black & White|Gray [Gray]').bw,{name:'Black & White'});
+});
+
+for(const platform of ['win32','darwin','android'] as const){
+ test(`acquisition contract on ${platform}: scan settings, multipage import, preview and PDF size`,async()=>{
+  const nativeUi=platform==='win32';
+  const png=createCanvas(20,30).toBuffer('image/png');
+  const source=platform==='android'?'Câmera':'Alimentador duplex';
+  const formats=['A4','A3','A5','Carta','Ofício'] as const;
+  let expected:ScanOptions;
+  const scanner=new Scanner('/assets',platform,async(file,args)=>{
+   const command=args.find(arg=>['list','capabilities','scan'].includes(arg));
+   assert.ok(file.endsWith(platform==='win32'?'powershell.exe':'gcp-scanner'));
+   if(command==='list')return JSON.stringify([{id:'device',name:'Scanner virtual'}]);
+   if(command==='capabilities')return JSON.stringify({sources:[source],nativeUi,description:'Driver'});
+   const [device,folder,settings]=args.slice(-3);
+   assert.equal(device,expected.device);
+   assert.deepEqual(JSON.parse(settings!),expected);
+   await writeFile(join(folder!,'page-0002.png'),png);
+   await writeFile(join(folder!,'page-0001.png'),png);
+   return '';
+  });
+  for(const [index,dpi] of [75,150,200,300,600].entries()){
+   expected={device:'device',source,dpi,color:(['color','gray','bw'] as const)[index%3]!,paper:formats[index]!,nativeUi:nativeUi&&index===0,ocr:index%2===0};
+   try{
+    const added=await scanner.acquire(1,expected,async bytes=>bytes);
+    assert.equal(added.length,2);
+    assert.equal(added[0]!.ocr,expected.ocr);
+    assert.match(added[1]!.preview,/^data:image\/jpeg;base64,/);
+    const pdf=await PDFDocument.load(await scanner.pdf(1,added.map(page=>({id:page.id,rotation:0}))));
+    assert.equal(pdf.getPageCount(),2);
+    const [width,height]=PAPER_SIZES[expected.paper];
+    assert.ok(Math.abs(pdf.getPage(0).getWidth()-width*72/25.4)<0.01);
+    assert.ok(Math.abs(pdf.getPage(0).getHeight()-height*72/25.4)<0.01);
+   }finally{await scanner.clear(1);}
+  }
+ });
+}

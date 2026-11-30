@@ -26,9 +26,9 @@
 #boot::before { content: ""; width: 76px; height: 76px; border-radius: 22px; background: linear-gradient(135deg, #a47bff, #7140e6 45%, #3a1689); box-shadow: 0 18px 50px #7140e655; animation: m-breathe 1.4s ease-in-out infinite; }
 #root:not(:empty) ~ #boot { opacity: 0; }
 @keyframes m-breathe { 50% { transform: scale(.92); box-shadow: 0 10px 30px #7140e633; } }
-.webview-update { max-width: 520px; margin: 0 auto; padding: calc(40px + var(--safe-top)) 24px 24px; font-family: Inter, sans-serif; color: #302d3b; line-height: 1.55; }
+.webview-update { max-width: 520px; margin: 0 auto; padding: calc(40px + var(--safe-top)) 24px 24px; font-family: Inter, sans-serif; color: var(--text, #302d3b); line-height: 1.55; }
 .webview-update h1 { font-size: 24px; letter-spacing: -.5px; }
-.webview-update pre { white-space: pre-wrap; font-size: 11px; background: #f0eaff; padding: 12px; border-radius: 10px; }
+.webview-update pre { white-space: pre-wrap; font-size: 11px; background: var(--purple-soft, #f0eaff); padding: 12px; border-radius: 10px; }
 
 /* ---------------------------------------------------------------- every Android device */
 

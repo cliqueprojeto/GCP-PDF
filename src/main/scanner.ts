@@ -11,8 +11,33 @@ type Runner=(file:string,args:string[],signal?:AbortSignal)=>Promise<string>;
 const run:Runner=(file,args,signal)=>new Promise((resolve,reject)=>execFile(file,args,{encoding:'utf8',windowsHide:true,timeout:180_000,maxBuffer:2*1024*1024,signal},(error,stdout,stderr)=>error?reject(new Error(stderr.trim()||error.message,{cause:error})):resolve(stdout.trim())));
 /** SANE's documented --formatted-device-list escapes are used instead of display-line parsing. */
 export function saneDevices(text:string):ScannerDevice[]{return text.split(/\r?\n/).filter(Boolean).map(line=>{const [id,...name]=line.split('\t');if(!id||!name.length)throw new Error('Lista SANE inválida.');return {id,name:name.join(' ').trim()};});}
-export function saneSources(help:string):string[]{const line=/^\s*--source\s+(.+)$/m.exec(help)?.[1]?.replace(/\s+\[[^\]]*\].*$/,'').trim();return line?line.split('|').map(s=>s.trim()).filter(Boolean):[];}
-export function saneArguments(o:ScanOptions,folder:string):string[]{const [w,h]=PAPER_SIZES[o.paper];return ['--device-name',o.device,'--format=png',`--batch=${join(folder,'page-%04d.png')}`,'--batch-count=1','--resolution',String(o.dpi),'--mode',({color:'Color',gray:'Gray',bw:'Lineart'})[o.color],...(o.source?['--source',o.source]:[]),'-x',String(w),'-y',String(h)];}
+function saneChoices(help:string, option:'source'|'mode'|'depth'){
+ const line=help.split(/\r?\n/).find(value=>value.trimStart().startsWith(`--${option} `));
+ const values=line?.trim().slice(option.length+3).replace(/\s+\[[^\]]*\].*$/,'').trim();
+ return values?values.split('|').map(value=>value.trim()).filter(Boolean):[];
+}
+export function saneSources(help:string):string[]{return saneChoices(help,'source');}
+type SaneModes=Partial<Record<ScanOptions['color'],{name:string;depth?:number}>>;
+export function saneModes(help:string):SaneModes{
+ const names=saneChoices(help,'mode');
+ const color=names.find(name=>/^(color|colour|rgb)(?:\s|$)/i.test(name));
+ const gray=names.find(name=>/^(gray|grey|grayscale|greyscale)(?:\s|$)/i.test(name));
+ const bw=names.find(name=>/^(line[ -]?art|binary|monochrome|black\s*(?:&|and|\/)\s*white|b\/w)(?:\s|$)/i.test(name));
+ return {
+  ...(color?{color:{name:color}}:{}),
+  ...(gray?{gray:{name:gray}}:{}),
+  ...(bw?{bw:{name:bw}}:gray&&saneChoices(help,'depth').includes('1')?{bw:{name:gray,depth:1}}:{}),
+ };
+}
+export function saneArguments(o:ScanOptions,folder:string,modes?:SaneModes):string[]{
+ const [w,h]=PAPER_SIZES[o.paper];
+ const mode=modes?modes[o.color]:{name:({color:'Color',gray:'Gray',bw:'Lineart'})[o.color]};
+ if(!mode)throw new Error('O modo de cor selecionado não é oferecido pelo scanner.');
+ return ['--device-name',o.device,'--format=png',`--batch=${join(folder,'page-%04d.png')}`,
+  /duplex/i.test(o.source)?'--batch-count=2':'--batch-count=1',
+  ...(o.source?['--source',o.source]:[]),'--mode',mode.name,
+  ...(mode.depth?['--depth',String(mode.depth)]:[]),'--resolution',String(o.dpi),'-x',String(w),'-y',String(h)];
+}
 /** PNG signature and IHDR dimensions are checked before the raster decoder allocates pixels. */
 export function scanImageSize(bytes:Buffer){
  if(bytes.length<33||!bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))||bytes.readUInt32BE(8)!==13||bytes.toString('ascii',12,16)!=='IHDR')throw new Error('O driver retornou uma imagem PNG inválida.');
@@ -37,9 +62,16 @@ export class Scanner {
    const raw=JSON.parse(await this.helper('list',[],signal));if(!Array.isArray(raw)||raw.some(v=>!v||typeof v.id!=='string'||typeof v.name!=='string'))throw new Error('Lista de scanners inválida.');return raw;
   }catch(error){throw new Error(this.platform==='linux'?'Não foi possível consultar o SANE. Instale sane-utils (Debian/Ubuntu) ou sane-backends (Fedora) ou sane (Arch) e o driver do scanner. '+String(error):'Não foi possível consultar os scanners. Confira a conexão e o driver. '+String(error));}
  }
- async capabilities(id:string,signal?:AbortSignal):Promise<ScannerCapabilities>{
+ private async saneHelp(id:string,signal?:AbortSignal,source?:string){
+  return this.execute('scanimage',['--device-name',id,...(source?['--source',source]:[]),'--help'],signal);
+ }
+ async capabilities(id:string,signal?:AbortSignal,source?:string):Promise<ScannerCapabilities>{
   if(!(await this.devices(signal)).some(d=>d.id===id))throw new Error('O scanner selecionado não está mais disponível.');
-  if(this.platform==='linux'){const help=await this.execute('scanimage',['--device-name',id,'--help'],signal);return {sources:saneSources(help),nativeUi:false,description:'SANE • uma aquisição por vez. Selecione uma origem duplex oferecida pelo driver para frente e verso.'};}
+  if(this.platform==='linux'){
+   const help=await this.saneHelp(id,signal),sources=saneSources(help);
+   if(source&&!sources.includes(source))throw new Error('Esta origem não é oferecida pelo scanner. Atualize a lista.');
+   const colors=Object.keys(saneModes(source?await this.saneHelp(id,signal,source):help)) as ScanOptions['color'][];
+   return {sources,nativeUi:false,colors:colors.length?colors:undefined,description:'SANE • uma aquisição por vez. Selecione uma origem duplex oferecida pelo driver para frente e verso.'};}
   const raw=JSON.parse(await this.helper('capabilities',[id],signal));
   if(!raw||!Array.isArray(raw.sources)||raw.sources.some((s:unknown)=>typeof s!=='string')||typeof raw.nativeUi!=='boolean')throw new Error('Capacidades do scanner inválidas.');return raw;
  }
@@ -58,9 +90,9 @@ export class Scanner {
   let failure='';
   try{
    try{if(this.platform==='linux'){
-     // Duplex requires two output images. Source names come from the selected driver's capabilities.
-     const args=saneArguments(o,folder);if(/duplex/i.test(o.source))args[args.indexOf('--batch-count=1')]='--batch-count=2';
-     await this.execute('scanimage',args,signal);
+     // SANE can change the available modes when the acquisition source changes.
+     const modes=saneModes(await this.saneHelp(o.device,signal,o.source));
+     await this.execute('scanimage',saneArguments(o,folder,Object.keys(modes).length?modes:undefined),signal);
     }else await this.helper('scan',[o.device,folder,JSON.stringify(o)],signal);
    }catch(error){failure=signal.aborted?'Digitalização cancelada.':String(error);}
    const files=(await readdir(folder)).filter(f=>/^page-\d+\.png$/i.test(f)).sort();

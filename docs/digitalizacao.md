@@ -12,7 +12,7 @@ Após cada aquisição, revise a prévia, gire, reordene ou remova as páginas. 
 - **Linux x64:** `scanimage` e driver SANE. Debian/Ubuntu: pacote `sane-utils`; Fedora: `sane-backends`; Arch, BigLinux e Manjaro: `sane`. O aplicativo não instala drivers. Instale o pacote pela ferramenta de software da distribuição e, quando necessário, o driver do fabricante.
 - **macOS Intel e Apple Silicon:** driver ICA compatível com Image Capture. O auxiliar nativo é compilado para a arquitetura do pacote. Usa a interface do GCP-PDF; não abre uma interface proprietária do fabricante.
 
-As origens exibidas vêm do driver. Duplex automático aparece quando ele o oferece; depende também do alimentador e do equipamento. Sem duplex, digitalize a frente, vire a folha e digitalize o verso, ajustando a ordem na prévia. Windows e Linux adquirem uma folha por vez (duas imagens quando a origem é duplex); o alimentador ICA no macOS pode adquirir todas as folhas carregadas.
+As origens exibidas vêm do driver. No Linux, o assistente também consulta os modos de cor de cada origem. Duplex automático aparece quando ele o oferece; depende também do alimentador e do equipamento. Sem duplex, digitalize a frente, vire a folha e digitalize o verso, ajustando a ordem na prévia. Windows e Linux adquirem uma folha por vez (duas imagens quando a origem é duplex); o alimentador ICA no macOS pode adquirir todas as folhas carregadas.
 
 O driver pode recusar resolução, modo ou papel incompatíveis. Escolha outra opção; o app não altera esses parâmetros silenciosamente. Na interface WIA, as opções do próprio driver controlam a aquisição; o papel escolhido no GCP-PDF define o tamanho da página PDF.
 
@@ -26,6 +26,10 @@ Testes automatizados exercitam a montagem PDF, o OCR local, a prévia, a ordem, 
 
 **Não houve teste com scanner físico.** Compatibilidade por modelo, interface do fabricante, alimentação, atolamentos e duplex físico precisam de confirmação dos usuários com hardware. Não são recursos certificados para todos os drivers.
 
+## Verificação da versão 0.15.0
+
+No Linux, o backend virtual oficial do SANE foi usado para testar aquisição pela mesa e pelo alimentador, os três modos de cor e as resoluções de 75, 150, 200, 300 e 600 dpi. O teste do assistente exercitou o OCR local, a revisão das páginas e o salvamento. Os contratos com WIA, ICA e Android foram exercitados com transporte simulado. Compatibilidade por modelo, frente e verso físico e comportamento do alimentador com falhas mecânicas dependem de testes com o equipamento.
+
 ## Atualizações
 
-Instalações existentes detectam a nova versão pelo sistema de Atualizações do app, conforme a frequência configurada. O Windows baixa e confere o instalador antes de atualizar. Linux e macOS abrem a release para instalar o pacote correspondente. No Arch/BigLinux/Manjaro, use o novo `.pkg.tar.zst` com Pamac ou `pacman -U`; não há repositório pacman configurado nem publicação no AUR. `pacman -Syu` sozinho não consulta o GitHub.
+O Windows baixa e confere o instalador pela opção Atualizações. Linux, macOS e Android abrem a release para baixar o pacote correspondente. Instalações feitas com o pacote Arch atualizam via Pamac ou `pacman -Syu` pelo repositório oficial [archlinux-repo](https://github.com/cliqueprojeto/GCP-PDF/releases/tag/archlinux-repo), hospedado nas releases do próprio projeto.

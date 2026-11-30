@@ -1,3 +1,4 @@
+import type {PrintRaster, PrintRequest} from './print-layout';
 import type {Theme} from './themes';
 import type {BlankOptions,ScanOptions,ScannerDevice,ScannerCapabilities,ScanPage,ScanSelection} from './scanner';
 import type {LanguagePreference,LanguageSettings} from './locale';
@@ -129,7 +130,7 @@ export interface GcpBridge {
  openFiles(paths?:string[]):Promise<void>;
  newDocument(options?:BlankOptions):Promise<void>;
  listScanners():Promise<ScannerDevice[]>;
- scannerCapabilities(id:string):Promise<ScannerCapabilities>;
+ scannerCapabilities(id:string,source?:string):Promise<ScannerCapabilities>;
  scanPages(options:ScanOptions):Promise<ScanPage[]>;
  scannedPages():Promise<ScanPage[]>;
  removeScannedPage(id:string):Promise<void>;
@@ -159,7 +160,8 @@ export interface GcpBridge {
  documentStats(id:string):Promise<DocumentStats>;
  openFiscalXml():Promise<void>;
  listPrinters():Promise<{name:string;displayName:string;isDefault:boolean}[]>;
- printPages(id:string,input:{pages:number[];printer?:string;copies?:number;color?:boolean;duplex?:'simplex'|'longEdge'|'shortEdge';quality?:'normal'|'high'}):Promise<void>;
+ printPreview(id:string,pages:number[]):Promise<PrintRaster[]>;
+ printPages(id:string,input:PrintRequest):Promise<void>;
  setFormFieldProps(id:string,page:string,field:string,props:FieldProps):Promise<void>;
  detectFormFields(id:string):Promise<number>;
  exportFormData(id:string,format:'csv'|'xml'|'xfdf'|'txt'):Promise<string|null>;

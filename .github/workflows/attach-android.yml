@@ -1,0 +1,46 @@
+name: Anexar Android 0.15.0
+on:
+  push:
+    branches: [downloads/android-0.15.0]
+    paths: [.github/workflows/attach-android.yml]
+permissions:
+  contents: write
+concurrency:
+  group: attach-android-0.15.0
+  cancel-in-progress: false
+jobs:
+  publish:
+    if: github.repository == 'cliqueprojeto/GCP-PDF'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Conferir e publicar APKs assinados
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=v0.15.0
+          sha256sum -c SHA256SUMS-Android.txt
+          gh release view "$tag" --json isDraft,assets --jq 'if .isDraft then error("A release ainda é um rascunho") else .assets end' > "$RUNNER_TEMP/assets.json"
+          files=(GCP-PDF-0.15.0-android.apk GCP-PDF-0.15.0-android-arm64-v8a.apk GCP-PDF-0.15.0-android-armeabi-v7a.apk GCP-PDF-0.15.0-android-x86_64.apk SHA256SUMS-Android.txt)
+          upload=()
+          for file in "${files[@]}"; do
+            remote=$(jq -r --arg file "$file" '.[] | select(.name==$file) | .digest // "sem-digest"' "$RUNNER_TEMP/assets.json")
+            if [[ -z "$remote" ]]; then
+              upload+=("$file")
+            else
+              digest=$(sha256sum "$file")
+              test "$remote" = "sha256:${digest%% *}"
+            fi
+          done
+          notes="$RUNNER_TEMP/notes.md"
+          gh release view "$tag" --json body --jq .body > "$notes"
+          if ! grep -q '^### Android 0\.15\.0' "$notes"; then
+            printf '\n' >> "$notes"
+            cat NOTAS-ANDROID-0.15.0.md >> "$notes"
+            gh release edit "$tag" --notes-file "$notes"
+          fi
+          if (( ${#upload[@]} )); then gh release upload "$tag" "${upload[@]}"; fi

@@ -38,6 +38,14 @@ O PdfCraft CLI 0.15.0 (MIT OU Apache-2.0) **continua sendo o motor do desktop** 
 
 **As conversões não usam o PdfCraft**: PDF ↔ Word/Excel/PowerPoint, EPUB, imagens, texto e OCR usam os motores próprios do GCP-PDF sobre PDF.js, pdf-lib, docx, ExcelJS, PptxGenJS, Tesseract e Chromium. O executável vai no APK como `lib/<abi>/libpdfcraft.so` porque o Android só permite executar binários instalados na pasta de bibliotecas nativas do app.
 
+## Reinstalação única ao migrar para a nova assinatura
+
+O APK Android 0.15.0 usa um novo certificado de distribuição e mantém o identificador `br.com.gestaoculturalpro.pdf`. Quem instalou a 0.14.1 ou uma edição assinada pela chave anterior precisa reinstalar uma vez.
+
+1. Na versão antiga, salve os documentos com alterações pendentes. Copie os PDFs importantes para uma pasta acessível fora do app e confirme que consegue abri-los dali. Guarde também o que precisar recriar nas preferências, assinaturas e demais dados do app.
+2. Desinstale a versão antiga. O Android apaga os dados privados do aplicativo durante a desinstalação.
+3. Instale o APK universal da 0.15.0 e abra seus arquivos salvos. As próximas versões poderão ser instaladas por cima quando forem assinadas com a nova chave.
+
 ## Compilar
 
 Requisitos: Node e `npm ci` na raiz, JDK 17+, Android SDK 36 com build-tools, e (só para recompilar o motor) Android NDK + Rust com os alvos Android.

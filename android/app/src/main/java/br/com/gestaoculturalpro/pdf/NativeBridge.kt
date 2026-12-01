@@ -98,8 +98,8 @@ class NativeBridge(private val activity: MainActivity) {
         main.post { (activity.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("GCP-PDF", text)) }; null
     }
 
-    @JavascriptInterface fun encrypt(text: String): String = envelope { SecretStore.encrypt(text) }
-    @JavascriptInterface fun decrypt(text: String): String = envelope { SecretStore.decrypt(text) }
+    @JavascriptInterface fun encrypt(text: String): String = envelope { CredentialCipher.encrypt(text) }
+    @JavascriptInterface fun decrypt(text: String): String = envelope { CredentialCipher.decrypt(text) }
 
     // ---------- file system ----------
 

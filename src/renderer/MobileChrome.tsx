@@ -1,3 +1,4 @@
+import appIconUrl from "../../assets/icon.svg?url";
 import React, { useEffect, useRef, useState } from "react";
 import {
   ArrowLeft, Undo2, Redo2, Search, MoreVertical, Save, FilePen, Share2, Printer, FileOutput, Files, Bookmark, MessageSquare, Signature, Sparkles,
@@ -37,7 +38,7 @@ export function MobileTopBar(props: {
     <header className="m-topbar">
       {!props.home && <button className="m-icon" aria-label={translateUi("Voltar para a página inicial")} onClick={props.onBack}><ArrowLeft size={22} /></button>}
       {props.home ? (
-        <div className="m-brand"><span className="m-brand-mark" aria-hidden="true">PDF</span><strong>GCP<span>/</span>PDF</strong></div>
+        <div className="m-brand"><img className="m-brand-mark" src={appIconUrl} alt="" width={32} height={32} /><strong>GCP<span>/</span>PDF</strong></div>
       ) : (
         <button className="m-title" onClick={props.onTitle}>
           <strong>{props.title}</strong>

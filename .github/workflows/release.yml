@@ -15,6 +15,10 @@ permissions:
 concurrency:
   group: release-${{ inputs.release_tag }}
   cancel-in-progress: false
+# Cadastro do Google (sincronização com o Drive), embutido no build a partir dos segredos do repositório.
+env:
+  GCP_PDF_GOOGLE_CLIENT_ID: ${{ secrets.GCP_PDF_GOOGLE_CLIENT_ID }}
+  GCP_PDF_GOOGLE_CLIENT_SECRET: ${{ secrets.GCP_PDF_GOOGLE_CLIENT_SECRET }}
 jobs:
   windows:
     name: Instalador Windows e release
@@ -80,5 +84,6 @@ jobs:
     permissions:
       contents: write
     uses: ./.github/workflows/packages.yml
+    secrets: inherit
     with:
       release_tag: ${{ inputs.release_tag }}

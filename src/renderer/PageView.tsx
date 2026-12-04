@@ -7,7 +7,8 @@ import { NativeAnnotations } from "./NativeAnnotations";
 import { NoteBubble, commentAuthor, type PdfNote } from "./Comments";
 import { SignaturePreview } from "./Security";
 import { fromPage, inkPath, measureLabel, objectBounds, pageTransform, resizeObject, shapePath, toPage, translateObject } from "../shared/geometry";
-import { loadAsset, loadPage, pdfjs, displaySize, type PageGeometry } from "./pdf";
+import { loadAsset, loadBase, loadPage, pdfjs, displaySize, type PageGeometry } from "./pdf";
+import { linkAt, pageLinks, type PageLink } from "./links";
 import { uid, type Style, type Tool } from "./editor";
 import { createPortal } from "react-dom";
 import { MobileTextSheet } from "./MobileChrome";
@@ -51,6 +52,8 @@ interface Props {
   onArea: (page: string, rect: Rect) => void;
   onFieldMenu?: (page: string, name: string, type: string) => void;
   onFormButton?: (page: string, action: import("./FormLayer").ButtonAction) => void;
+  /** A link inside the document to another page (0-based). */
+  onGotoPage?: (index: number) => void;
   onEditImage?: (id: string) => void;
   openNote?: string | null;
   onOpenNote?: (id: string | null) => void;
@@ -181,6 +184,7 @@ function VectorView({ o, open = false }: { o: PageObject; open?: boolean }) {
 
 export function PageView(props: Props) {
   const { pageRef, geometry, rotation, scale, tool, style } = props;
+  const links = useRef<PageLink[]>([]);
   const outer = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), textLayer = useRef<HTMLDivElement>(null), pageText = useRef<PageText | null>(null);
   const [near, setNear] = useState(false), [rendered, setRendered] = useState(false), [drag, setDrag] = useState<Drag | null>(null);
   const [ghost, setGhost] = useState<Point | null>(null), [pickedImage, setPickedImage] = useState<number | null>(null), [imageMenu, setImageMenu] = useState<{ x: number; y: number; index: number; rect: Rect } | null>(null);
@@ -226,6 +230,8 @@ export function PageView(props: Props) {
         const content = await page.getTextContent();
         pageText.current = { items: content.items.filter((i) => "str" in i) as PageText["items"], view: page.view };
         layer = new pdfjs.TextLayer({ textContentSource: content, container: textLayer.current, viewport });
+        // Links (the PDF's own and addresses typed as text), hit-tested on click so text stays selectable.
+        void loadBase(pageRef.base).then((doc) => pageLinks(page, doc, viewport, pageText.current!.items as never)).then((found) => { if (!dead) links.current = found; }).catch(() => {});
         await layer.render();
         const q = props.search.trim().toLocaleLowerCase("pt-BR");
         if (q) {
@@ -506,7 +512,24 @@ export function PageView(props: Props) {
     }
     if (props.selected.size && !e.shiftKey) props.onSelect([], false);
   }
+  /** The link under the pointer, when the page is in reading/selection mode. */
+  function linkUnder(e: { clientX: number; clientY: number; target: EventTarget }) {
+    if (tool.kind !== "select" || !outer.current || (e.target as HTMLElement).closest?.("input,textarea,select,button,a,.annotationLayer section,.object,.note-icon,.native-note")) return undefined;
+    const rect = outer.current.getBoundingClientRect();
+    return linkAt(links.current, e.clientX - rect.left, e.clientY - rect.top);
+  }
+  function onLinkClick(e: React.MouseEvent) {
+    const link = linkUnder(e);
+    if (!link || e.button !== 0) return;
+    // A drag that selected text is a selection, not a click on the link.
+    const selection = window.getSelection();
+    if (selection && !selection.isCollapsed && outer.current?.contains(selection.anchorNode)) return;
+    e.preventDefault();
+    if (link.url) void window.gcp.openLink(link.url).catch(props.onError);
+    else if (link.page !== undefined) props.onGotoPage?.(link.page);
+  }
   function onPointerMove(e: React.PointerEvent) {
+    if (!drag && outer.current) { const link = linkUnder(e); outer.current.style.cursor = link ? "pointer" : ""; outer.current.title = link ? (link.url ? link.url.replace(/^mailto:/, "") : `${translateUi("Ir para a página")} ${link.page! + 1}`) : ""; }
     if (tool.kind === "sign-place") { setGhost(pagePoint(e)); return; }
     if (!drag) return;
     const point = pagePoint(e);
@@ -594,6 +617,7 @@ export function PageView(props: Props) {
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
+      onClick={onLinkClick}
       // A touch that turns into scrolling or zooming the page ends any drag the finger had started.
       onPointerCancel={() => setDrag(null)}
       onDoubleClick={onDoubleClick}

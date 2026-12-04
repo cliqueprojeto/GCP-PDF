@@ -39,6 +39,9 @@ import {privateDirectory} from './pdfcraft-sidecar';
 import {signatureList,signatureSummary,validateNewSignature,sameFilePath,refusesSignedOverwrite} from './signatures';
 import {registerWindowsContextMenu,readInputPdf,readInputDocument,isPdfInput,INPUT_EXTENSIONS} from './system';
 import type {HtmlPdfOptions} from './office';
+import {createBackup,decodeBackup,encodeBackup,isEncrypted,mergeBackups} from './backup';
+import {accessToken,builtInClient,download,ensureFolder,findFile,parseClientFile,revoke,signIn,SYNC_FILE,upload} from './google-drive';
+import * as os from 'node:os';
 import {toPage,fromPage} from '../shared/geometry';
 import {faceBytes,faceFor,faceForPostscript,fontFamilies} from './fonts';
 import {drawSignatureStamp} from './signature-stamp-pdf';
@@ -145,6 +148,14 @@ async function recognizePages(view:View,source:Uint8Array,pages:number[],signal?
   }
   return {layers,runs};
  }finally{await worker.terminate();}
+}
+/** Applies preferences that came from a backup or from Drive and refreshes every window (theme, language, menu). */
+async function applySynced(data:import('./backup').BackupData){
+ const before=JSON.stringify(settings.portable());
+ await settings.applyPortable(data.preferences);
+ if(JSON.stringify(settings.portable())===before)return;
+ nativeTheme.themeSource=themeMode(settings.theme);makeMenu();notify();
+ const next=languages();for(const item of [...views.values(),...quicks.values()])if(!item.window.isDestroyed())item.window.webContents.send('gcp:language',next);
 }
 function languages(){const system=app.getPreferredSystemLanguages();return {language:settings.language,ocr:settings.ocrLanguage,locale:resolveLocale(settings.language,system),ocrLocale:resolveLocale(settings.ocrLanguage,system)};}
 function state(view:View):WorkspaceState{return {windowId:view.window.webContents.id,documents:view.ids.map(id=>store.info(id)),activeDocumentId:view.active,theme:settings.theme,themeChosen:settings.themeChosen,quickActions:settings.quickActions};}
@@ -864,6 +875,53 @@ function registerIpc(){
   lookupSynonyms:(_view,text,lang)=>{if(typeof text!=='string'||text.length>200||!['pt','en','es'].includes(lang))throw new Error('Selecione uma palavra ou expressão curta.');return dictionaries.synonyms(text,lang);},
   lookupTranslation:(_view,text,from,to)=>{if(typeof text!=='string'||text.length>2000||!['pt','en','es','auto'].includes(from)||!['pt','en','es'].includes(to))throw new Error('Selecione um texto de até 2.000 caracteres.');return dictionaries.translate(text,from,to);},
   translateWithAi:(_view,text,to)=>{if(typeof text!=='string'||!text.trim()||text.length>8000||!['pt','en','es'].includes(to))throw new Error('Selecione um texto de até 8.000 caracteres.');const name={pt:'português do Brasil',en:'inglês',es:'espanhol'}[to as 'pt'|'en'|'es'];return (async()=>requestAnswer(settings.config(),await settings.secret(),`Traduza para ${name} o trecho a seguir, mantendo o sentido e o tom. Responda somente com a tradução, sem comentários.`,text,(async(url:string,options:RequestInit)=>{let response:Response;try{response=await fetch(url,options);}catch(error){await settings.recordAiUsage(0).catch(()=>{});throw error;}await settings.recordAiUsage(response.status).catch(()=>{});return response;}) as typeof fetch))();},setDictionaryPreferences:(_view,input)=>settings.setDictionary(input),
+  // ── Backup and Google Drive sync ─────────────────────────────────────────────────────────────
+  backupStatus:()=>{const d=settings.drive(),client=d.client??builtInClient();return {drive:{available:process.platform!=='android' as string,configured:!!client,custom:!!d.client,connected:!!d.token,email:d.email??'',lastSync:d.lastSync??'',auto:d.auto!==false}};},
+  exportBackup:async(view,local:Record<string,unknown>,password?:string)=>{
+   const day=new Date().toISOString().slice(0,10);
+   const result=await saveDialog(view.window,{title:'Exportar backup do GCP-PDF',defaultPath:join(settings.lastFolder??app.getPath('documents'),`GCP-PDF-backup-${day}.json`),filters:[{name:'Backup do GCP-PDF',extensions:['json']}]});
+   if(result.canceled||!result.filePath)return null;
+   await writeFile(result.filePath,encodeBackup(createBackup(settings.portable(),local,app.getVersion(),os.hostname()),password||undefined),{mode:0o600});
+   return result.filePath;
+  },
+  importBackup:async(view,local:Record<string,unknown>,password?:string,chosen?:string)=>{
+   let path=chosen;
+   if(!path){const result=await openDialog(view.window,{title:'Restaurar backup do GCP-PDF',properties:['openFile'],filters:[{name:'Backup do GCP-PDF',extensions:['json']}]});if(result.canceled||!result.filePaths[0])return null;path=result.filePaths[0];}
+   const text=await readFile(path,'utf8');
+   if(isEncrypted(text)&&!password)return {path,needsPassword:true};
+   const restored=decodeBackup(text,password||undefined);
+   // A restore is the newest change: its choices replace this computer's, and signatures from both are kept.
+   restored.preferences.modifiedAt=new Date().toISOString();
+   const merged=mergeBackups(createBackup(settings.portable(),local,app.getVersion()),restored);
+   await applySynced(merged);
+   return {path,local:merged.local,signatures:merged.preferences.signatures.length};
+  },
+  driveUseClientFile:async view=>{const result=await openDialog(view.window,{title:'Escolher o arquivo do cliente OAuth do Google',properties:['openFile'],filters:[{name:'Arquivo JSON do Google Cloud',extensions:['json']}]});if(result.canceled||!result.filePaths[0])return false;const client=parseClientFile(await readFile(result.filePaths[0],'utf8'));await settings.setDrive({client,token:undefined,email:undefined,folder:undefined});return true;},
+  driveForgetClient:async()=>{const d=settings.drive();if(d.token)await revoke(await settings.unseal(d.token)).catch(()=>{});await settings.setDrive({client:undefined,token:undefined,email:undefined,folder:undefined,lastSync:undefined});},
+  driveConnect:async()=>{
+   const d=settings.drive(),client=d.client??builtInClient();
+   if(!client)throw new Error('Esta versão não traz o cadastro do Google. Use "Usar meu cadastro do Google" e siga o passo a passo.');
+   const {refresh,email}=await signIn(client,url=>shell.openExternal(url),d.email);
+   await settings.setDrive({token:await settings.seal(refresh),email,auto:d.auto??true,folder:undefined});
+   return email;
+  },
+  driveDisconnect:async()=>{const d=settings.drive();if(d.token)await revoke(await settings.unseal(d.token)).catch(()=>{});await settings.setDrive(null);},
+  driveSetAuto:async(_view,auto:boolean)=>{await settings.setDrive({auto:!!auto});},
+  /** Sends this computer's data to Drive and brings what the other computers saved, merged. */
+  driveSync:async(_view,local:Record<string,unknown>)=>{
+   const d=settings.drive(),client=d.client??builtInClient();
+   if(!client||!d.token)throw new Error('Conecte o Google Drive primeiro.');
+   const token=await accessToken(client,await settings.unseal(d.token));
+   const folder=await ensureFolder(token,d.folder),existing=await findFile(token,folder,SYNC_FILE);
+   const mine=createBackup(settings.portable(),local,app.getVersion(),os.hostname());
+   let merged=mine;
+   if(existing){try{merged=mergeBackups(mine,decodeBackup(await download(token,existing)));}catch(error){if(error instanceof Error&&/versão mais nova/.test(error.message))throw error;}}
+   await applySynced(merged);
+   await upload(token,folder,SYNC_FILE,encodeBackup(merged),existing);
+   const lastSync=new Date().toISOString();
+   await settings.setDrive({folder,lastSync});
+   return {local:merged.local,signatures:merged.preferences.signatures.length,lastSync};
+  },
   getSignatures:()=>settings.signatures(),saveSignature:(_view,input)=>settings.saveSignature(input),deleteSignature:(_view,id)=>settings.deleteSignature(id),
   chooseImage:async view=>{const result=await openDialog(view.window,{title:'Escolher imagem',properties:['openFile'],filters:[{name:'Imagem',extensions:['png','jpg','jpeg']}]});if(result.canceled)return null;const path=result.filePaths[0]!;if((await stat(path)).size>20*1024*1024)throw new Error('Use uma imagem de até 20 MB.');return {name:basename(path),dataUrl:`data:image/${extname(path).toLowerCase()==='.png'?'png':'jpeg'};base64,${(await readFile(path)).toString('base64')}`};},
   setTheme:async(_view,theme)=>{await settings.setTheme(theme);nativeTheme.themeSource=themeMode(theme);notify();},
@@ -904,7 +962,8 @@ function registerIpc(){
    finally{action(view,'progress:');notify();}
   },
   installContextMenu:async(_view,enabled)=>{await installQuickActions(!!enabled);await settings.setQuickActions(!!enabled);notify();},
-  openExternal:async(_view,url)=>{const allowed=['https://validar.iti.gov.br/','https://gestaoculturalpro.com.br/','https://donate.stripe.com/fZu4gzeBSfhbd7451F6Ri00','https://aistudio.google.com/apikey','https://platform.openai.com/api-keys'];if(!allowed.includes(url)&&!isReaderSearchUrl(url))throw new Error('Este link externo não é permitido.');await shell.openExternal(url);},
+  openLink:async(_view,url:string)=>{let target:URL;try{target=new URL(String(url));}catch{throw new Error('O link aponta para um endereço inválido.');}if(!['https:','http:','mailto:','tel:'].includes(target.protocol))throw new Error('Por segurança, o GCP-PDF só abre links da web, de e-mail ou de telefone.');await shell.openExternal(target.href);},
+  openExternal:async(_view,url)=>{const allowed=['https://validar.iti.gov.br/','https://gestaoculturalpro.com.br/','https://donate.stripe.com/fZu4gzeBSfhbd7451F6Ri00','https://aistudio.google.com/apikey','https://platform.openai.com/api-keys','https://github.com/cliqueprojeto/GCP-PDF/blob/main/docs/google-drive.md'];if(!allowed.includes(url)&&!isReaderSearchUrl(url))throw new Error('Este link externo não é permitido.');await shell.openExternal(url);},
   copyText:(_view,text)=>{if(typeof text!=='string'||text.length>200000)throw new Error('Texto inválido.');clipboard.writeText(text);},
   getProperties:async(view,id)=>{
    const doc=own(view,id),first=doc.model.pages[0]!,base=store.baseInfo(first.base).pages[first.src]!;

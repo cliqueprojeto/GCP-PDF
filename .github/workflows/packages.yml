@@ -18,6 +18,10 @@ permissions:
 concurrency:
   group: packages-${{ inputs.release_tag }}
   cancel-in-progress: false
+# Cadastro do Google (sincronização com o Drive), embutido no build a partir dos segredos do repositório.
+env:
+  GCP_PDF_GOOGLE_CLIENT_ID: ${{ secrets.GCP_PDF_GOOGLE_CLIENT_ID }}
+  GCP_PDF_GOOGLE_CLIENT_SECRET: ${{ secrets.GCP_PDF_GOOGLE_CLIENT_SECRET }}
 jobs:
   build:
     name: ${{ matrix.platform }}-${{ matrix.arch }}

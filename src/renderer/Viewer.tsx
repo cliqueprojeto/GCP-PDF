@@ -29,6 +29,7 @@ interface Props {
   onArea: (page: string, rect: Rect) => void;
   onFieldMenu?: (page: string, name: string, type: string) => void;
   onFormButton?: (page: string, action: import("./FormLayer").ButtonAction) => void;
+  onGotoPage?: (index: number) => void;
   onEditImage?: (id: string) => void;
   openNote?: string | null;
   onOpenNote?: (id: string | null) => void;
@@ -133,6 +134,7 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, han
               onArea={props.onArea}
               onFieldMenu={props.onFieldMenu}
               onFormButton={props.onFormButton}
+              onGotoPage={props.onGotoPage}
               onEditImage={props.onEditImage}
               openNote={props.openNote}
               onOpenNote={props.onOpenNote}

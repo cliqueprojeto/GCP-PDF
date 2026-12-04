@@ -4,6 +4,8 @@ import type {Theme} from '../shared/themes';
 import {t as translateUi} from "./i18n";
 import React, { useEffect, useRef, useState } from "react";
 import { UpdateSettings } from "./Updates";
+import { BackupSettings } from "./Backup";
+import { CloudUpload } from "lucide-react";
 import {
   X,
   ArrowUpRight,
@@ -442,6 +444,7 @@ export function SignatureDialog({
                   dataUrl: data,
                 }),
               );
+              window.dispatchEvent(new Event("gcp:signatures-changed"));
               onClose();
             } catch (e) {
               setError(String(e));
@@ -476,7 +479,7 @@ export function SettingsDialog({
   labels?: "below" | "side" | "hidden";
   onLabels?: (labels: "below" | "side" | "hidden") => void;
 }) {
-  const [tab, setTab] = useState<"general" | "ai" | "shortcuts">("general"),
+  const [tab, setTab] = useState<"general" | "ai" | "shortcuts" | "backup">("general"),
     [config, setConfig] = useState<AiConfig | null>(null),
     [key, setKey] = useState(""),
     [busy, setBusy] = useState(false),
@@ -521,8 +524,15 @@ export function SettingsDialog({
           className={tab === "shortcuts" ? "active" : ""}
           onClick={() => setTab("shortcuts")}
         >{" "}{translateUi("Atalhos e Início")}{" "}</button>
+        <button
+          className={tab === "backup" ? "active" : ""}
+          onClick={() => setTab("backup")}
+        >
+          <CloudUpload size={17} />{" "}{translateUi("Backup e sincronização")}{" "}</button>
       </div>
-      {tab === "shortcuts" ? (
+      {tab === "backup" ? (
+        <BackupSettings />
+      ) : tab === "shortcuts" ? (
         <ShortcutPreferences />
       ) : tab === "general" ? (
         <>

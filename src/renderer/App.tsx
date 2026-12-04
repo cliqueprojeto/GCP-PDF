@@ -39,6 +39,7 @@ import { commitPendingParagraph, pendingParagraphEdit, paragraphSpacing, type Pa
 import { cloneObjects, copyable } from "../shared/object-clipboard";
 import { objectBounds, translateObject } from "../shared/geometry";
 import { Home, useRecentFiles, fileKey } from "./Home";
+import { useDriveSync } from "./Backup";
 import { useCompact, isMobileDevice, MobileTopBar, MobileMenu, usePinchZoom, mobileShell, MOBILE_ICONS as MI, TAB_ICONS, PROPERTIES_ICON, type MobileMenuItem } from "./MobileChrome";
 
 type Panel = "comments" | "pages" | "bookmarks" | "search" | "signatures" | "ai";
@@ -113,6 +114,7 @@ const OBJECT_MIME = "application/x-gcp-pdf-objects";
 let objectClipboard: { token: string; objects: PageObject[]; pastes: number } | null = null;
 
 export default function App() {
+  useDriveSync();
   const [workspace, setWorkspace] = useState<WorkspaceState>(initial), [ready, setReady] = useState(false);
   // Phones: compact layout (top app bar, tools at the bottom, panels as sheets). Tablets keep the desktop layout.
   const compact = useCompact(), [mobileMenu, setMobileMenu] = useState(false), viewerHost = useRef<HTMLDivElement>(null);
@@ -192,7 +194,10 @@ export default function App() {
     const offPrompt = window.gcp.onPrompt((prompt) => setPrompts((list) => [...list, prompt]));
     void window.gcp.getSignatures().then(setSignatures).catch(onError);
     void window.gcp.listFonts().then(setFonts).catch(() => {});
-    return () => { off(); offPrompt(); };
+    // Signatures that arrived from a backup or from another computer through Google Drive.
+    const reloadSignatures = () => void window.gcp.getSignatures().then(setSignatures).catch(() => {});
+    window.addEventListener("gcp:signatures-synced", reloadSignatures);
+    return () => { off(); offPrompt(); window.removeEventListener("gcp:signatures-synced", reloadSignatures); };
   }, []);
   useEffect(() => { applyTheme(workspace.theme); }, [workspace.theme]);
   useEffect(() => { releaseBases(new Set(workspace.documents.flatMap((doc) => doc.pages.map((ref) => ref.base)))); }, [workspace]);
@@ -1061,7 +1066,7 @@ export default function App() {
                         <strong>{signature.name}</strong>
                         <span>{translateUi("Clique para aplicar")}</span>
                       </button>
-                      <button className="signature-delete" title={`Excluir assinatura ${signature.name}`} onClick={() => void perform(async () => { setSignatures(await window.gcp.deleteSignature(signature.id)); if (tool.kind === "stamp" && tool.signature && tool.name === signature.name) setTool({ kind: "select" }); })}><Trash2 size={14} /></button>
+                      <button className="signature-delete" title={`Excluir assinatura ${signature.name}`} onClick={() => void perform(async () => { setSignatures(await window.gcp.deleteSignature(signature.id)); window.dispatchEvent(new Event("gcp:signatures-changed")); if (tool.kind === "stamp" && tool.signature && tool.name === signature.name) setTool({ kind: "select" }); })}><Trash2 size={14} /></button>
                     </div>
                   ))}
                 </div>
@@ -1147,6 +1152,7 @@ export default function App() {
                 searchFocus={focus}
                 onFieldMenu={(page, name, type) => setFieldProps({ page, name, type })}
                 onPageMenu={(menu) => { setSelectionBar(compact && !!menu.text && !!(window as unknown as { __gcpTouchSelection?: boolean }).__gcpTouchSelection); setPageContext(menu); }}
+                onGotoPage={(index) => choosePage(Math.min(active.pageCount - 1, Math.max(0, index)))}
                 onFormButton={(pageId, action) => {
                   if (action.image) { void perform(() => window.gcp.setFieldImage(active.id, pageId, action.field), "Colocando a imagem no campo…"); return; }
                   if (action.url) { void perform(() => window.gcp.openFormLink(action.url!)); return; }

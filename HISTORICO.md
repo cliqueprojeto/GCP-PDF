@@ -1,5 +1,17 @@
 # Histórico de versões do GCP-PDF
 
+## 0.16.0 — 04/12/2026
+
+- Links nos documentos abrem com um clique: endereços de sites e e-mails, inclusive os escritos como texto, abrem no navegador ou no programa de e-mail, e links internos levam à página certa.
+- Novo Backup e sincronização em Configurações: exporte e restaure em um arquivo (com senha opcional) as assinaturas digitalizadas, o tema, os idiomas, as cores, o dicionário, os carimbos e as demais preferências.
+- Sincronização com o Google Drive: conecte a sua conta e mantenha as assinaturas e as configurações iguais em todos os seus computadores. O GCP-PDF só acessa a pasta que ele mesmo cria no seu Drive.
+- Formulários mais completos: data no formato do seu idioma (DD/MM/AAAA em português, MM/DD/AAAA em inglês dos EUA), hora, moeda, número, porcentagem, CPF, CNPJ, CEP, celular e telefone fixo como ferramentas próprias, com ícones e máscara automática ao digitar.
+- Formato personalizado nos campos: crie a sua máscara (9 número, A letra, O letra ou número, X qualquer caractere) e teste o preenchimento antes de aplicar.
+- A janela de propriedades do campo agora abre com as configurações atuais do campo, sem perder o que já estava definido.
+- Campos de assinatura funcionam: clique em "Assinar aqui" para colocar uma assinatura salva, criar uma nova ou assinar com certificado digital (ICP-Brasil ou gov.br) dentro do próprio campo.
+- Atualizações instaladas pelo próprio programa também no Linux e no macOS: a nova versão é baixada, conferida (SHA-256) e instalada por cima, sem desinstalar. No Android, o sistema oferece "Atualizar" sobre o app instalado.
+
+
 ## 0.15.0 — 30/11/2026
 
 - Impressão no computador com prévia por folha, A4 e margens de 10 mm por padrão. Escolha papel, orientação, até 16 páginas por folha, margens por lado e escala.

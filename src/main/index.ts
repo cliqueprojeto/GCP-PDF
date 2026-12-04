@@ -888,7 +888,7 @@ function registerIpc(){
    const day=new Date().toISOString().slice(0,10);
    const result=await saveDialog(view.window,{title:'Exportar backup do GCP-PDF',defaultPath:join(settings.lastFolder??app.getPath('documents'),`GCP-PDF-backup-${day}.json`),filters:[{name:'Backup do GCP-PDF',extensions:['json']}]});
    if(result.canceled||!result.filePath)return null;
-   await writeFile(result.filePath,encodeBackup(createBackup(settings.portable(),local,app.getVersion(),os.hostname()),password||undefined),{mode:0o600});
+   await writeFile(result.filePath,await encodeBackup(createBackup(settings.portable(),local,app.getVersion(),os.hostname()),password||undefined),{mode:0o600});
    return result.filePath;
   },
   importBackup:async(view,local:Record<string,unknown>,password?:string,chosen?:string)=>{
@@ -896,7 +896,7 @@ function registerIpc(){
    if(!path){const result=await openDialog(view.window,{title:'Restaurar backup do GCP-PDF',properties:['openFile'],filters:[{name:'Backup do GCP-PDF',extensions:['json']}]});if(result.canceled||!result.filePaths[0])return null;path=result.filePaths[0];}
    const text=await readFile(path,'utf8');
    if(isEncrypted(text)&&!password)return {path,needsPassword:true};
-   const restored=decodeBackup(text,password||undefined);
+   const restored=await decodeBackup(text,password||undefined);
    // A restore is the newest change: its choices replace this computer's, and signatures from both are kept.
    restored.preferences.modifiedAt=new Date().toISOString();
    const merged=mergeBackups(createBackup(settings.portable(),local,app.getVersion()),restored);
@@ -922,9 +922,9 @@ function registerIpc(){
    const folder=await ensureFolder(token,d.folder),existing=await findFile(token,folder,SYNC_FILE);
    const mine=createBackup(settings.portable(),local,app.getVersion(),os.hostname());
    let merged=mine;
-   if(existing){try{merged=mergeBackups(mine,decodeBackup(await download(token,existing)));}catch(error){if(error instanceof Error&&/versão mais nova/.test(error.message))throw error;}}
+   if(existing){try{merged=mergeBackups(mine,await decodeBackup(await download(token,existing)));}catch(error){if(error instanceof Error&&/versão mais nova/.test(error.message))throw error;}}
    await applySynced(merged);
-   await upload(token,folder,SYNC_FILE,encodeBackup(merged),existing);
+   await upload(token,folder,SYNC_FILE,await encodeBackup(merged),existing);
    const lastSync=new Date().toISOString();
    await settings.setDrive({folder,lastSync});
    return {local:merged.local,signatures:merged.preferences.signatures.length,lastSync};

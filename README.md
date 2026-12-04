@@ -38,6 +38,7 @@ Os arquivos ficam **sempre no seu computador**: sem conta, sem envio para servid
 
 | Versão | Destaques |
 |---|---|
+| **0.16.0** | **Links clicáveis** nos documentos; **backup e sincronização com o Google Drive** das assinaturas e configurações; **formulários** com data no formato do idioma, ferramentas de CPF, CNPJ, CEP, telefone, moeda e formato personalizado com máscara ao digitar; **campo de assinatura** que assina com imagem ou certificado; **atualizações instaladas pelo próprio programa** no Linux, macOS e Android |
 | **0.15.0** | Prévia de impressão por folha, controle de papel, margens e escala, contraste revisado nos seis temas e melhor reconhecimento dos modos de cor do scanner no Linux |
 | **0.14.1** | Conversões para Word e PowerPoint sem textos sobrepostos em tabelas e formulários; páginas escaneadas com OCR antigo viram texto editável; no Android, o toque posiciona o cursor na edição e a tela Organizar rola com o dedo |
 | **0.14.0** | **GCP-PDF para Android** (celular e tablet); assinaturas **ICP-Brasil e gov.br** reconhecidas em qualquer sistema; novo carimbo de assinatura com SHA-256; OCR oferecido na conversão de PDFs escaneados; interface completa em inglês e espanhol |
@@ -74,7 +75,7 @@ O histórico completo está em [HISTORICO.md](HISTORICO.md).
 - **Páginas**: girar, excluir, extrair, copiar, colar e reordenar arrastando; combinar vários arquivos e dividir em partes; numeração de páginas e **Bates**.
 - **Imprimir no computador**: prévia por folha com A4 e margem de 10 mm por padrão, orientação, formatos de papel predefinidos e personalizados, escala e até 16 páginas por folha.
 - **Criar e digitalizar**: PDFs em branco com papel e orientação; digitalização por scanner com **OCR local** automático ([detalhes](docs/digitalizacao.md)).
-- **Formulários**: preenchimento com máscaras para CPF, CNPJ, CEP, telefone, data e reais; criação de campos (texto, data, seleção, lista, imagem, assinatura e botões com ações); reconhecimento automático e exportação em CSV.
+- **Formulários**: campos de texto, data, hora, moeda, número, porcentagem, CPF, CNPJ, CEP, celular, telefone, seleção, lista, imagem, assinatura e botões com ações; data no formato do seu idioma, máscara automática ao digitar e **formato personalizado** (9 número, A letra, O letra ou número, X qualquer); campo de assinatura que assina com a sua imagem ou com certificado digital dentro do próprio campo; reconhecimento automático e exportação em CSV.
 
 ### ✍️ Assinar e proteger
 
@@ -98,7 +99,9 @@ O histórico completo está em [HISTORICO.md](HISTORICO.md).
 - **Português, inglês e espanhol**, com idioma da interface e do OCR escolhidos separadamente.
 - **Ações rápidas no gerenciador de arquivos** (Explorador, Nautilus, Dolphin, Nemo, Thunar, Caja e Finder): **Combinar em um PDF** e **Converter para PDF** pelo botão direito.
 - **Assistente de IA opcional** para perguntas e explicações sobre o documento, com o provedor que você configurar.
-- **Atualizações** verificadas ao abrir, com conferência SHA-256.
+- **Links clicáveis**: sites, e-mails e links internos dos documentos abrem com um clique, inclusive endereços escritos como texto.
+- **Backup e sincronização**: assinaturas, tema, idiomas, cores, dicionário, carimbos e preferências em um arquivo (com senha opcional) ou sincronizados entre computadores pelo **Google Drive** (o programa só acessa a própria pasta).
+- **Atualizações** verificadas ao abrir, conferidas pelo SHA-256 e instaladas pelo próprio programa, por cima da versão atual, sem desinstalar.
 
 ## ⬇️ Download e instalação
 
@@ -143,7 +146,7 @@ Sem FUSE, extraia o AppImage com `./arquivo.AppImage --appimage-extract` e execu
 <details>
 <summary><b>Atualizações</b></summary>
 
-O programa verifica atualizações ao abrir (frequência em **Configurações › Atualizações**). No Windows, o instalador é conferido pelo SHA-256 e executado automaticamente; no Linux, no macOS e no Android, o aviso abre a release para baixar o pacote correspondente; no Arch, BigLinux e Manjaro, as atualizações chegam também pelo pacman e pelo Pamac.
+O programa verifica atualizações ao abrir (frequência em **Configurações › Atualizações**) e avisa quando há versão nova. Ela é baixada, conferida pelo SHA-256 e instalada por cima da atual, sem desinstalar e mantendo seus arquivos e configurações: no Windows pelo instalador; no Linux pelo mesmo tipo de pacote instalado (`.deb`, `.rpm`, AppImage ou o pacote do Arch), pedindo a senha de administrador pela janela do sistema; no macOS trocando o aplicativo ao fechar; no Android, o sistema oferece **Atualizar** sobre o app instalado. No Arch, BigLinux e Manjaro, as atualizações chegam também pelo pacman e pelo Pamac. As versões até a 0.15.0 instalam a 0.16.0 pela página de downloads uma última vez; daí em diante, pelo próprio programa.
 </details>
 
 <details>
@@ -248,10 +251,10 @@ Desenvolvido por **Bruno Albertini** · [Gestão Cultural Pro](https://www.gesta
 - **Read:** PDF with tabs, bookmarks, thumbnails, reading mode and filters; EPUB books with themes, page-turn effects, highlights and reading-time estimates; comics and manga (CBZ, CBR, CB7).
 - **Edit:** change the original text and images of the page keeping font, size and color; comments anchored to text, highlights, stamps, shapes, freehand drawing and measurements.
 - **Organize:** rotate, delete, extract, reorder, merge and split pages; page and Bates numbering; scanner capture with local OCR.
-- **Forms:** fill in with Brazilian masks (CPF, CNPJ, CEP), create fields and buttons, auto-detect forms and export to CSV.
+- **Forms:** date, time, currency, number, percentage, CPF, CNPJ, CEP and phone fields with typing masks and custom formats; dates follow your language (DD/MM/YYYY or MM/DD/YYYY); signature fields signed with your image or a digital certificate; auto-detect forms and export to CSV.
 - **Sign and protect:** ICP-Brasil and gov.br digital certificates (A1/A3) accepted by the ITI validator, image signatures with background removal, signature verification, passwords and hidden-data removal.
 - **Convert:** to Word, Excel, PowerPoint and EPUB with faithful layout; local OCR in PT/EN/ES; Word, Excel and PowerPoint to PDF without Office; compression with size preview.
-- **Extras:** six themes, right-click quick actions in file managers, optional AI assistant, in-app updates with SHA-256 verification.
+- **Extras:** clickable links in documents, backup and Google Drive sync of signatures and settings, six themes, right-click quick actions in file managers, optional AI assistant, in-app updates installed over the current version on every system.
 
 Download the installer for your system from the [latest release](https://github.com/cliqueprojeto/GCP-PDF/releases/latest). Free software under the [GPL-3.0](LICENSE). Developed by **Bruno Albertini** · [Gestão Cultural Pro](https://www.gestaoculturalpro.com.br).
 
@@ -262,10 +265,10 @@ Download the installer for your system from the [latest release](https://github.
 - **Leer:** PDF con pestañas, marcadores, miniaturas, modo lectura y filtros; libros EPUB con temas, efecto de pasar página, destacados y tiempo restante; cómics y manga (CBZ, CBR, CB7).
 - **Editar:** cambia el texto y las imágenes originales de la página manteniendo fuente, tamaño y color; comentarios, destacados, sellos, formas, dibujo libre y medidas.
 - **Organizar:** girar, eliminar, extraer, reordenar, combinar y dividir páginas; numeración de páginas y Bates; escaneo con OCR local.
-- **Formularios:** rellenar, crear campos y botones, reconocimiento automático y exportación a CSV.
+- **Formularios:** campos de fecha, hora, moneda, número, porcentaje, CPF, CNPJ, CEP y teléfono con máscara al escribir y formatos personalizados; la fecha sigue tu idioma (DD/MM/AAAA o MM/DD/AAAA); campos de firma que se firman con tu imagen o con certificado digital; reconocimiento automático y exportación a CSV.
 - **Firmar y proteger:** certificados digitales ICP-Brasil y gov.br (A1/A3), firma por imagen con eliminación de fondo, verificación de firmas, contraseña y eliminación de datos ocultos.
 - **Convertir:** a Word, Excel, PowerPoint y EPUB con el diseño fiel; OCR local en PT/EN/ES; Word, Excel y PowerPoint a PDF sin Office; compresión con vista previa del tamaño.
-- **Extras:** seis temas, acciones rápidas en el gestor de archivos, asistente de IA opcional y actualizaciones con verificación SHA-256.
+- **Extras:** enlaces que se abren con un clic, copia de seguridad y sincronización con Google Drive de firmas y configuración, seis temas, acciones rápidas en el gestor de archivos, asistente de IA opcional y actualizaciones instaladas por el propio programa en todos los sistemas.
 
 Descarga el instalador de tu sistema en la [última versión](https://github.com/cliqueprojeto/GCP-PDF/releases/latest). Software libre bajo la [GPL-3.0](LICENSE). Desarrollado por **Bruno Albertini** · [Gestão Cultural Pro](https://www.gestaoculturalpro.com.br).
 

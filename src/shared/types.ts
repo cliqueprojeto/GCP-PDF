@@ -200,6 +200,16 @@ export interface GcpBridge {
  lookupTranslation(text:string,from:DictionaryLanguage|'auto',to:DictionaryLanguage):Promise<TranslationResult>;
  translateWithAi(text:string,to:DictionaryLanguage):Promise<string>;
  setDictionaryPreferences(preferences:DictionaryPreferences):Promise<DictionaryPreferences>;
+ /** Backup file and Google Drive sync of signatures, preferences and interface choices. */
+ backupStatus():Promise<{drive:{available:boolean;configured:boolean;custom:boolean;connected:boolean;email:string;lastSync:string;auto:boolean}}>;
+ exportBackup(local:Record<string,string>,password?:string):Promise<string|null>;
+ importBackup(local:Record<string,string>,password?:string,path?:string):Promise<null|{path:string;needsPassword:true}|{path:string;local:Record<string,string>;signatures:number}>;
+ driveUseClientFile():Promise<boolean>;
+ driveForgetClient():Promise<void>;
+ driveConnect():Promise<string>;
+ driveDisconnect():Promise<void>;
+ driveSetAuto(auto:boolean):Promise<void>;
+ driveSync(local:Record<string,string>):Promise<{local:Record<string,string>;signatures:number;lastSync:string}>;
  getSignatures():Promise<Signature[]>;
  saveSignature(signature:{id?:string;name:string;dataUrl:string}):Promise<Signature[]>;
  deleteSignature(id:string):Promise<Signature[]>;
@@ -212,6 +222,8 @@ export interface GcpBridge {
  runOcr(id:string,pages?:number[]):Promise<void>;
  installContextMenu(enabled:boolean):Promise<void>;
  openExternal(url:string):Promise<void>;
+ /** A web, e-mail or phone link clicked in a document, opened by the system's browser or e-mail program. */
+ openLink(url:string):Promise<void>;
  copyText(text:string):Promise<void>;
  printDocument(id:string):Promise<void>;
  openQuick(action:'combine'|'convert'):Promise<void>;

@@ -1,4 +1,6 @@
 import {t as translateUi} from "./i18n";
+import { FORMAT_ICONS } from "./FieldFormatPicker";
+import { FORMAT_OPTIONS } from "../shared/field-format-catalog";
 import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   EyeOff as RedactIcon,
@@ -1484,10 +1486,24 @@ export function Ribbon(props: Props) {
               key={field}
               icon={icon}
               label={translateUi(label)}
-              active={tool.kind === "field" && tool.field === field}
+              active={tool.kind === "field" && tool.field === field && !tool.preset}
               disabled={none}
               onClick={() => setTool({ kind: "field", field })}
               title={`Desenhe um campo de ${label.toLowerCase()} na página`}
+            />
+          ))}
+        </div>
+        <div className="tool-group">
+          {/* Ready-made formats: the field is created with its mask, applied while the form is filled in. */}
+          {FORMAT_OPTIONS.filter((o) => !["none", "date"].includes(o.id)).map((o) => (
+            <Big
+              key={o.id}
+              icon={FORMAT_ICONS[o.id]}
+              label={translateUi(o.label)}
+              active={tool.kind === "field" && tool.preset === o.id}
+              disabled={none}
+              onClick={() => setTool({ kind: "field", field: "text", preset: o.id })}
+              title={`${translateUi("Campo de")} ${translateUi(o.label).toLowerCase()} — ${translateUi(o.hint)}`}
             />
           ))}
         </div>

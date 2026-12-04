@@ -1,3 +1,5 @@
+import { PenLine } from "lucide-react";
+import { t as translateUi } from "./i18n";
 import React, { useEffect, useRef } from "react";
 import type { FieldFormat, FieldValue, PageRef } from "../shared/types";
 import { loadBase, loadPage, pdfjs } from "./pdf";
@@ -11,37 +13,17 @@ const linkService = {
 const formats = new Map<string, Promise<Record<string, FieldFormat>>>();
 function formatsOf(base: string) { let task = formats.get(base); if (!task) { task = window.gcp.getFieldFormats(base).catch(() => ({})); formats.set(base, task); } return task; }
 /** Applies an Acrobat-style mask while typing: 9 digit, A letter, X letter or digit; dates and numbers in PT-BR. */
-export function applyFormat(value: string, format: FieldFormat): string {
-  if (format.kind === "mask" || format.kind === "date") {
-    const pattern = format.kind === "date" ? format.mask.replace(/[dmyHhMs]/g, "9") : format.mask;
-    const chars = [...value].filter((c) => /[0-9A-Za-z]/.test(c));
-    let out = "", k = 0;
-    for (const p of pattern) {
-      if (k >= chars.length) break;
-      const c = chars[k]!;
-      if (p === "9") { if (/\d/.test(c)) { out += c; k++; } else { k++; continue; } }
-      else if (p === "A") { if (/[A-Za-z]/.test(c)) { out += c; k++; } else { k++; continue; } }
-      else if (p === "X" || p === "O") { out += c; k++; }
-      else out += p;
-    }
-    return out;
-  }
-  const numeric = format as Extract<FieldFormat, { decimals: number }>;
-  const digits = value.replace(/\D/g, "").replace(/^0+(?=\d)/, "");
-  if (!digits) return "";
-  const decimals = numeric.decimals, n = Number(digits) / 10 ** decimals;
-  const text = n.toLocaleString("pt-BR", { minimumFractionDigits: decimals, maximumFractionDigits: decimals, useGrouping: numeric.kind === "percent" || (numeric.separator !== 1 && numeric.separator !== 3) });
-  return numeric.kind === "percent" ? text + "%" : (numeric.currency ? numeric.currency.trim() + " " : "") + text;
-}
+export { applyFormat } from "../shared/field-mask";
+import { applyFormat } from "../shared/field-mask";
 interface Widget { id: string; fieldName: string; checkBox?: boolean; radioButton?: boolean; buttonValue?: string; exportValue?: string; multiSelect?: boolean }
 
 /** Interactive AcroForm fields (including XFA forms converted on open). Typed values are sent to the
  * document model and written into the PDF form when it is saved or exported. */
-export interface ButtonAction { field: string; image: boolean; url?: string; page?: number; reset?: boolean; print?: boolean }
+export interface ButtonAction { field: string; image: boolean; url?: string; page?: number; reset?: boolean; print?: boolean; /** An empty signature field, with its place on the page (page units, top-left origin). */ signature?: { x: number; y: number; width: number; height: number } }
 export function FormLayer({ pageRef, rotation, scale, values, interactive, onChange, onFieldMenu, onButton, onError }: { pageRef: PageRef; rotation: number; scale: number; values: Record<string, FieldValue>; interactive: boolean; onChange: (values: Record<string, FieldValue>) => void; onFieldMenu?: (name: string, type: string) => void; onButton?: (action: ButtonAction) => void; onError:(error:unknown)=>void }) {
   const div = useRef<HTMLDivElement>(null), widgets = useRef(new Map<string, Widget>()), latest = useRef(values), pending = useRef<Record<string, FieldValue>>({}), timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   latest.current = values;
-  const [buttonView,setButtonView]=React.useState<{buttons:any[];transform:number[]}|null>(null);
+  const [buttonView,setButtonView]=React.useState<{buttons:any[];transform:number[];signatures:any[];view:number[]}|null>(null);
   const masks = useRef<Record<string, FieldFormat>>({}), images = useRef<Set<string>>(new Set()), pushes = useRef(new Map<string, any>());
   useEffect(() => { let alive = true; void window.gcp.getImageFields(pageRef.base).then((list) => { if (alive) images.current = new Set(list); }).catch(() => {}); return () => { alive = false; }; }, [pageRef.base]);
   useEffect(() => { let alive = true; void formatsOf(pageRef.base).then((f) => { if (alive) masks.current = f; }); return () => { alive = false; }; }, [pageRef.base]);
@@ -68,7 +50,7 @@ export function FormLayer({ pageRef, rotation, scale, values, interactive, onCha
       div.current.style.setProperty("--total-scale-factor", String(scale));
       const layer = new pdfjs.AnnotationLayer({ div: div.current, page, viewport, accessibilityManager: null, annotationCanvasMap: null, annotationEditorUIManager: null, structTreeLayer: null, commentManager: null, linkService, annotationStorage: storage } as any);
       await layer.render({ viewport, div: div.current, annotations, page, linkService: linkService as any, annotationStorage: storage, renderForms: true, enableScripting: false, imageResourcesPath: "" } as any);
-      if(!dead)setButtonView({buttons:(annotations as any[]).filter(a=>a.pushButton),transform:pageViewport.transform});
+      if(!dead)setButtonView({buttons:(annotations as any[]).filter(a=>a.pushButton),transform:pageViewport.transform,signatures:(annotations as any[]).filter(a=>a.fieldType==="Sig"&&!a.fieldValue),view:page.view as number[]});
     })().catch(error=>{if(!dead)onError(error);});
     return () => { dead = true; };
   }, [pageRef.base, pageRef.src, rotation, scale]);
@@ -104,6 +86,7 @@ export function FormLayer({ pageRef, rotation, scale, values, interactive, onCha
     onFieldMenu(widget.fieldName, widget.checkBox ? "checkbox" : widget.radioButton ? "radio" : any.fieldType === "Ch" ? "combo" : any.fieldType === "Btn" ? "button" : any.fieldType === "Sig" ? "signature" : "text");
   }} />;
   <ButtonLayer buttons={buttonView?.buttons??[]} transform={buttonView?.transform??null} interactive={interactive} isImage={(name) => images.current.has(name)} onButton={onButton} />
+  <SignatureSlots fields={buttonView?.signatures??[]} transform={buttonView?.transform??null} view={buttonView?.view??null} interactive={interactive} onButton={onButton} onFieldMenu={onFieldMenu} />
   </>;
 }
 
@@ -119,6 +102,31 @@ function ButtonLayer({ buttons, transform, interactive, isImage, onButton }: { b
         const action: ButtonAction = { field: w.fieldName, image, url: w.url, page: typeof w.dest === "number" ? w.dest + 1 : undefined, reset: !!w.resetForm, print: w.action === "Print" };
         const title = image ? "Clique para escolher uma imagem" : action.url ? `Abre ${action.url}` : action.reset ? "Limpa o formulário" : action.print ? "Imprime o documento" : w.alternativeText || "Botão";
         return <button key={w.id} type="button" className={`form-button ${image ? "image" : ""}`} title={title} style={{ left: Math.min(p.x, q.x), top: Math.min(p.y, q.y), width: Math.abs(q.x - p.x), height: Math.abs(q.y - p.y) }} onClick={(e) => { e.stopPropagation(); onButton(action); }} onPointerDown={(e) => e.stopPropagation()} />;
+      })}
+    </div>
+  );
+}
+
+/** Empty signature fields: pdf.js does not draw them, so each becomes a dashed "Assinar aqui" area that
+ * offers the saved signatures or a digital certificate. Right click opens the field's properties. */
+function SignatureSlots({ fields, transform, view, interactive, onButton, onFieldMenu }: { fields: any[]; transform: number[] | null; view: number[] | null; interactive: boolean; onButton?: (action: ButtonAction) => void; onFieldMenu?: (name: string, type: string) => void }) {
+  if (!transform || !view || !onButton || !fields.length) return null;
+  const [a, b, c, d, e, f] = transform as [number, number, number, number, number, number];
+  const at = (x: number, y: number) => ({ x: a * x + c * y + e, y: b * x + d * y + f });
+  return (
+    <div className={`button-layer ${interactive ? "" : "passive"}`}>
+      {fields.map((w) => {
+        const p = at(w.rect[0], w.rect[1]), q = at(w.rect[2], w.rect[3]), small = Math.abs(q.y - p.y) < 22;
+        const place = { x: Math.min(w.rect[0], w.rect[2]) - view[0]!, y: view[3]! - Math.max(w.rect[1], w.rect[3]), width: Math.abs(w.rect[2] - w.rect[0]), height: Math.abs(w.rect[3] - w.rect[1]) };
+        return (
+          <button key={w.id} type="button" className="field-signature-slot" title={w.alternativeText || translateUi("Clique para assinar neste campo")}
+            style={{ left: Math.min(p.x, q.x), top: Math.min(p.y, q.y), width: Math.abs(q.x - p.x), height: Math.abs(q.y - p.y) }}
+            onClick={(event) => { event.stopPropagation(); onButton({ field: w.fieldName, image: false, signature: place }); }}
+            onPointerDown={(event) => event.stopPropagation()}
+            onContextMenu={(event) => { if (!onFieldMenu) return; event.preventDefault(); event.stopPropagation(); onFieldMenu(w.fieldName, "signature"); }}>
+            <PenLine size={small ? 12 : 15} />{small ? null : <span>{translateUi("Assinar aqui")}</span>}
+          </button>
+        );
       })}
     </div>
   );

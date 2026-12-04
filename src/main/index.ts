@@ -39,6 +39,7 @@ import {privateDirectory} from './pdfcraft-sidecar';
 import {signatureList,signatureSummary,validateNewSignature,sameFilePath,refusesSignedOverwrite} from './signatures';
 import {registerWindowsContextMenu,readInputPdf,readInputDocument,isPdfInput,INPUT_EXTENSIONS} from './system';
 import type {HtmlPdfOptions} from './office';
+import {checkChoice,defaultDatePattern,engineFormat,type FieldFormatChoice} from '../shared/field-format-catalog';
 import {createBackup,decodeBackup,encodeBackup,isEncrypted,mergeBackups} from './backup';
 import {accessToken,builtInClient,download,ensureFolder,findFile,parseClientFile,revoke,signIn,SYNC_FILE,upload} from './google-drive';
 import * as os from 'node:os';
@@ -157,6 +158,8 @@ async function applySynced(data:import('./backup').BackupData){
  nativeTheme.themeSource=themeMode(settings.theme);makeMenu();notify();
  const next=languages();for(const item of [...views.values(),...quicks.values()])if(!item.window.isDestroyed())item.window.webContents.send('gcp:language',next);
 }
+/** Language and region for formats: the chosen interface language, refined by the system's region (en-US vs en-GB). */
+function userRegion(){const {locale}=languages(),system=app.getPreferredSystemLanguages()[0]??'';return system.toLowerCase().startsWith(locale.slice(0,2).toLowerCase())?system:locale;}
 function languages(){const system=app.getPreferredSystemLanguages();return {language:settings.language,ocr:settings.ocrLanguage,locale:resolveLocale(settings.language,system),ocrLocale:resolveLocale(settings.ocrLanguage,system)};}
 function state(view:View):WorkspaceState{return {windowId:view.window.webContents.id,documents:view.ids.map(id=>store.info(id)),activeDocumentId:view.active,theme:settings.theme,themeChosen:settings.themeChosen,quickActions:settings.quickActions};}
 function notify(){for(const view of views.values()){if(!view.window.isDestroyed()){view.window.webContents.send('gcp:workspace',state(view));view.window.setTitle((view.active?store.get(view.active).name+' — ':'')+'GCP-PDF');}}}
@@ -583,7 +586,7 @@ function registerIpc(){
    try{await store.transfer({sourceId:pageClipboard,targetId:id,pages:Array.from({length:count},(_,i)=>i),index,move:false,sourceRevision:store.get(pageClipboard).revision,targetRevision:revision});}finally{notify();}
    return count;
   },
-  addFormField:async(view,id,page:string,input:{type:FieldType;rect:Rect;options?:string[];name?:string})=>{
+  addFormField:async(view,id,page:string,input:{type:FieldType;rect:Rect;options?:string[];name?:string;format?:FieldFormatChoice})=>{
    if(!['text','date','checkbox','radio','combo','list','button','image','signature'].includes(input?.type)||!input.rect||![input.rect.x,input.rect.y,input.rect.width,input.rect.height].every(Number.isFinite))throw new Error('Campo de formulário inválido.');
    let name='';
    await engineEdit(view,id,page,async(base,bytes,src)=>{
@@ -594,8 +597,10 @@ function registerIpc(){
     if(input.type==='text')args.multiline=input.rect.height>40;
     if(input.type==='button')args.caption='Botão';
     const result=await engine.addField(base,bytes,src,args);name=result.name;
-    // Brazilian dates by default (the engine's default pattern is mm/dd/yyyy).
-    if(input.type==='date'&&name)return engine.setFieldProps(base,()=>result.bytes,src,{field:name,format:FIELD_FORMATS.date});
+    // A ready-made format (CPF, moeda, data…) or, for dates, the user's own way of writing them: day first in
+    // Brazil, month first in the United States (the engine's default is always mm/dd/yyyy).
+    const choice=checkChoice(input.format)??(input.type==='date'?{kind:'date' as const,pattern:defaultDatePattern(userRegion())}:undefined);
+    if(name&&choice&&choice.kind!=='none')return engine.setFieldProps(base,()=>result.bytes,src,{field:name,format:engineFormat(choice)});
     return result.bytes;
    });
    return name;
@@ -612,6 +617,7 @@ function registerIpc(){
    if(['check','circle','cross','diamond','square','star'].includes(props.check_style as string))args.check_style=props.check_style;
    if(props.appearance){const a=props.appearance,appearance:Record<string,unknown>={};for(const key of ['border','fill','text_color'] as const){const c=color(a[key]);if(c)appearance[key]=c;}if(Number.isFinite(a.width)&&a.width!>=0&&a.width!<=12)appearance.width=a.width;if(['solid','dashed','beveled','inset','underline'].includes(a.style as string))appearance.style=a.style;if(Object.keys(appearance).length)args.appearance=appearance;}
    if(typeof props.format==='string'&&Object.hasOwn(FIELD_FORMATS,props.format))args.format=FIELD_FORMATS[props.format];
+   else if(props.format&&typeof props.format==='object'){const choice=checkChoice(props.format);if(!choice)throw new Error('Formato do campo inválido. Confira a máscara personalizada.');args.format=engineFormat(choice);}
    if(Array.isArray(props.options))args.options=props.options.map(String).filter(Boolean).slice(0,500);
    if(typeof props.caption==='string')args.caption=props.caption.slice(0,200);
    let actions:Record<string,unknown>[]|undefined;
@@ -780,7 +786,8 @@ function registerIpc(){
       const index=doc.model.pages.findIndex(p=>p.id===options.page);if(index<0)throw new Error('A página escolhida não existe mais.');
       const ref=doc.model.pages[index]!,info=store.baseInfo(ref.base).pages[ref.src]!,rotation=(info.rotation+ref.rotate)%360;
       const a=fromPage(options.rect.x,options.rect.y,info,rotation,1),b=fromPage(options.rect.x+options.rect.width,options.rect.y+options.rect.height,info,rotation,1);
-      args.page=index+1;args.rect=[Math.min(a.x,b.x),Math.min(a.y,b.y),Math.max(a.x,b.x),Math.max(a.y,b.y)];
+      // An empty signature field of the form is signed in place; otherwise a new field goes at the chosen rect.
+      if(typeof options.field==='string'&&options.field)args.field=options.field.slice(0,200);else{args.page=index+1;args.rect=[Math.min(a.x,b.x),Math.min(a.y,b.y),Math.max(a.x,b.x),Math.max(a.y,b.y)];}
       if(!ownStamp&&options.signatureImage&&/^data:image\/(png|jpe?g);base64,/i.test(options.signatureImage)){graphic=join(engineRoot(),`assinatura-${Date.now()}.png`);await writeFile(graphic,Buffer.from(options.signatureImage.split(',')[1]!,'base64'),{mode:0o600});args.graphic={image:basename(graphic)};}
      }
      const sign=async(file?:string)=>call('sign_document',{...args,...(file?{id:file,password:options.password??''}:{})});

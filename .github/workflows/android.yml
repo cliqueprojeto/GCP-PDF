@@ -1,0 +1,93 @@
+name: Android (APK assinado)
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Release existente que receberá os APKs (ex. v0.16.0)
+        required: true
+        default: v0.16.0
+  # Chamado pela publicação completa (release.yml), depois de a release ser criada.
+  workflow_call:
+    inputs:
+      release_tag:
+        description: Release existente que receberá os APKs
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ inputs.release_tag }}
+  cancel-in-progress: false
+env:
+  # Mesmo certificado da versão 0.15.0: só assim o Android instala a atualização por cima, sem desinstalar.
+  EXPECTED_CERT_SHA256: 03:00:19:B0:48:DA:1C:A0:9A:E8:9E:7C:E8:A1:82:6B:CF:EC:A3:4F:EA:D3:29:EF:12:B9:0E:19:B0:A3:4E:38
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    steps:
+      - name: Chave de assinatura configurada
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE" ] || [ -z "$PASSWORD" ]; then
+            echo "::error::Cadastre os segredos ANDROID_KEYSTORE_BASE64 e ANDROID_KEYSTORE_PASSWORD (Settings > Secrets and variables > Actions)."
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.release_tag }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Fontes com as mesmas medidas do Office
+        run: sudo apt-get update && sudo apt-get install -y fonts-crosextra-carlito fonts-crosextra-caladea fonts-liberation
+      - run: npm ci
+      - name: Rust para os processadores do Android
+        run: rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      - name: Motor de edição em cache
+        id: engine
+        uses: actions/cache@v4
+        with:
+          path: ~/gcp-engine
+          key: android-engine-pdfcraft-0.15.0-75360d1d
+      - name: Compilar o motor de edição (PdfCraft 0.15.0, código oficial)
+        if: steps.engine.outputs.cache-hit != 'true'
+        run: ANDROID_NDK="$ANDROID_NDK_LATEST_HOME" JOBS=4 bash scripts/build-android-engine.sh "$HOME/gcp-engine"
+      - name: Gerar e assinar os APKs
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          export GCP_ENGINE_DIR="$HOME/gcp-engine"
+          umask 077
+          echo "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/gcp-pdf-release.jks"
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=gcp-pdf\nkeyPassword=%s\n' "$RUNNER_TEMP/gcp-pdf-release.jks" "$PASSWORD" "$PASSWORD" > android/signing.properties
+          npm run pack:android
+      - name: Conferir a assinatura (mesma chave da versão instalada)
+        run: |
+          set -euo pipefail
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -1)
+          for apk in release/android/*.apk; do
+            CERT=$("$APKSIGNER" verify --print-certs "$apk" | sed -n 's/.*certificate SHA-256 digest: //p' | head -1 | tr 'a-f' 'A-F' | sed 's/../&:/g;s/:$//')
+            if [ "$CERT" != "$EXPECTED_CERT_SHA256" ]; then echo "::error::$apk assinado com outro certificado ($CERT)"; exit 1; fi
+            echo "$apk: assinatura confere"
+          done
+      - name: Apagar a chave do ambiente
+        if: always()
+        run: rm -f "$RUNNER_TEMP/gcp-pdf-release.jks" android/signing.properties
+      - name: Anexar os APKs à release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: gh release upload "$RELEASE_TAG" release/android/*.apk release/android/SHA256SUMS-Android.txt --clobber

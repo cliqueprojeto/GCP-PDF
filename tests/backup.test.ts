@@ -7,24 +7,24 @@ import type { PortablePreferences } from '../src/main/settings';
 const png = 'data:image/png;base64,iVBORw0KGgo=';
 const prefs = (over: Partial<PortablePreferences> = {}): PortablePreferences => ({ theme: 'light', signatures: [], deletedSignatures: {}, modifiedAt: '2026-12-01T10:00:00.000Z', ...over });
 
-test('backup leva assinaturas e preferências, mas não caminhos deste computador', () => {
+test('backup leva assinaturas e preferências, mas não caminhos deste computador', async () => {
   const data = createBackup(prefs({ signatures: [{ id: 'a', name: 'Bruno', dataUrl: png, createdAt: '2026-12-01T09:00:00.000Z' }] }), { 'gcp.author': 'Bruno', 'gcp.stamps': '[]', 'gcp.recent-files': '["/home/x.pdf"]', 'gcp.last-page': '{}', 'outro': 'x' }, '0.16.0');
   assert.equal(data.app, 'GCP-PDF');
   assert.deepEqual(Object.keys(data.local).sort(), ['gcp.author', 'gcp.stamps']);
-  const back = decodeBackup(encodeBackup(data));
+  const back = await decodeBackup(await encodeBackup(data));
   assert.equal(back.preferences.signatures[0]!.name, 'Bruno');
   assert.deepEqual(portableLocal({ 'gcp.x': 1 as never }), {});
 });
 
-test('backup com senha só abre com a senha certa', () => {
-  const text = encodeBackup(createBackup(prefs(), { 'gcp.author': 'Ana' }, '0.16.0'), 'segredo123');
+test('backup com senha só abre com a senha certa', async () => {
+  const text = await encodeBackup(createBackup(prefs(), { 'gcp.author': 'Ana' }, '0.16.0'), 'segredo123');
   assert.ok(isEncrypted(text));
   assert.doesNotMatch(text, /Ana/);
-  assert.throws(() => decodeBackup(text), /protegido por senha/);
-  assert.throws(() => decodeBackup(text, 'errada'), /Senha incorreta/);
-  assert.equal(decodeBackup(text, 'segredo123').local['gcp.author'], 'Ana');
-  assert.throws(() => decodeBackup('{"app":"outro"}'), /não é um backup/);
-  assert.throws(() => decodeBackup('{"app":"GCP-PDF","format":99,"preferences":{"signatures":[]}}'), /versão mais nova/);
+  await assert.rejects(decodeBackup(text), /protegido por senha/);
+  await assert.rejects(decodeBackup(text, 'errada'), /Senha incorreta/);
+  assert.equal((await decodeBackup(text, 'segredo123')).local['gcp.author'], 'Ana');
+  await assert.rejects(decodeBackup('{"app":"outro"}'), /não é um backup/);
+  await assert.rejects(decodeBackup('{"app":"GCP-PDF","format":99,"preferences":{"signatures":[]}}'), /versão mais nova/);
 });
 
 test('sincronização soma assinaturas, respeita exclusões e fica com a preferência mais recente', () => {
@@ -77,4 +77,13 @@ test('login do Google pelo navegador: recebe o código no 127.0.0.1 e guarda a a
     assert.equal(exchanged!.get('code'), 'codigo-123');
     assert.ok(exchanged!.get('code_verifier'));
   } finally { globalThis.fetch = realFetch; }
+});
+
+test('backup com senha da 0.16.0 (criptografia do Node) abre na versão atual, inclusive no Android', async () => {
+  const { createCipheriv, randomBytes, scryptSync } = await import('node:crypto');
+  const data = createBackup(prefs(), { 'gcp.author': 'Bruno' }, '0.16.0');
+  const salt = randomBytes(16), iv = randomBytes(12), cipher = createCipheriv('aes-256-gcm', scryptSync('senha-antiga', salt, 32, { N: 1 << 15, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }), iv);
+  const body = Buffer.concat([cipher.update(JSON.stringify(data), 'utf8'), cipher.final()]);
+  const old = JSON.stringify({ app: 'GCP-PDF', format: 1, encrypted: true, salt: salt.toString('base64'), iv: iv.toString('base64'), tag: cipher.getAuthTag().toString('base64'), data: body.toString('base64') });
+  assert.equal((await decodeBackup(old, 'senha-antiga')).local['gcp.author'], 'Bruno');
 });

@@ -6,6 +6,10 @@ on:
         description: Release existente que receberá os APKs (ex. v0.16.0)
         required: true
         default: v0.16.0
+      ref:
+        description: Código usado no build (vazio = o da etiqueta). Use main para incluir correções só do Android.
+        required: false
+        default: ''
   # Chamado pela publicação completa (release.yml), depois de a release ser criada.
   workflow_call:
     inputs:
@@ -39,7 +43,11 @@ jobs:
           fi
       - uses: actions/checkout@v4
         with:
-          ref: ${{ inputs.release_tag }}
+          ref: ${{ inputs.ref || inputs.release_tag }}
+      - name: Versão do código confere com a release
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: node --input-type=module -e 'import p from "./package.json" with {type:"json"}; if (`v${p.version}` !== process.env.RELEASE_TAG) { console.error(`package.json traz ${p.version}`); process.exit(1); }'
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc

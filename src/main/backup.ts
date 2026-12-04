@@ -1,4 +1,4 @@
-import {createCipheriv,createDecipheriv,randomBytes,scryptSync} from 'node:crypto';
+import {scrypt} from '@noble/hashes/scrypt';
 import type {PortablePreferences} from './settings';
 import type {Signature} from '../shared/types';
 
@@ -19,24 +19,30 @@ export function portableLocal(local:Record<string,unknown>):Record<string,string
 export function createBackup(preferences:PortablePreferences,local:Record<string,unknown>,version:string,device?:string):BackupData{
  return {app:'GCP-PDF',format:BACKUP_FORMAT,version,createdAt:new Date().toISOString(),device,preferences,local:portableLocal(local)};
 }
-const key=(password:string,salt:Buffer)=>scryptSync(password.normalize('NFC'),salt,32,{N:1<<15,r:8,p:1,maxmem:64*1024*1024});
-export function encodeBackup(data:BackupData,password?:string):string{
- const json=JSON.stringify(data);
+// scrypt (N 2^15, r 8, p 1) and AES-256-GCM through Web Crypto: the same file opens on the computer and on Android.
+const subtle=()=>globalThis.crypto.subtle;
+const b64=(bytes:Uint8Array)=>Buffer.from(bytes).toString('base64'),unb64=(text:string)=>new Uint8Array(Buffer.from(text,'base64'));
+async function key(password:string,salt:Uint8Array,usage:'encrypt'|'decrypt'){
+ const raw=scrypt(new TextEncoder().encode(password.normalize('NFC')),salt,{N:1<<15,r:8,p:1,dkLen:32});
+ return subtle().importKey('raw',new Uint8Array(raw),{name:'AES-GCM'},false,[usage]);
+}
+export async function encodeBackup(data:BackupData,password?:string):Promise<string>{
  if(!password)return JSON.stringify(data,null,1);
- const salt=randomBytes(16),iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',key(password,salt),iv);
- const body=Buffer.concat([cipher.update(json,'utf8'),cipher.final()]);
- const sealed:Sealed={app:'GCP-PDF',format:BACKUP_FORMAT,encrypted:true,salt:salt.toString('base64'),iv:iv.toString('base64'),tag:cipher.getAuthTag().toString('base64'),data:body.toString('base64')};
- return JSON.stringify(sealed);
+ const salt=globalThis.crypto.getRandomValues(new Uint8Array(16)),iv=globalThis.crypto.getRandomValues(new Uint8Array(12));
+ const sealed=new Uint8Array(await subtle().encrypt({name:'AES-GCM',iv,tagLength:128},await key(password,salt,'encrypt'),new TextEncoder().encode(JSON.stringify(data))));
+ // Web Crypto appends the 16-byte tag; the file keeps it apart, as in the first version of the format.
+ return JSON.stringify({app:'GCP-PDF',format:BACKUP_FORMAT,encrypted:true,salt:b64(salt),iv:b64(iv),tag:b64(sealed.slice(-16)),data:b64(sealed.slice(0,-16))} satisfies Sealed);
 }
 export function isEncrypted(text:string){try{return JSON.parse(text)?.encrypted===true;}catch{return false;}}
-export function decodeBackup(text:string,password?:string):BackupData{
+export async function decodeBackup(text:string,password?:string):Promise<BackupData>{
  let parsed:unknown;
  try{parsed=JSON.parse(text.replace(/^﻿/,''));}catch{throw new Error('Este arquivo não é um backup do GCP-PDF.');}
  let data=parsed as Partial<BackupData&Sealed>;
  if(data?.app!=='GCP-PDF')throw new Error('Este arquivo não é um backup do GCP-PDF.');
  if(data.encrypted){
   if(!password)throw new Error('Este backup é protegido por senha. Informe a senha para restaurar.');
-  try{const decipher=createDecipheriv('aes-256-gcm',key(password,Buffer.from(data.salt!,'base64')),Buffer.from(data.iv!,'base64'));decipher.setAuthTag(Buffer.from(data.tag!,'base64'));data=JSON.parse(Buffer.concat([decipher.update(Buffer.from(data.data!,'base64')),decipher.final()]).toString('utf8'));}
+  try{const body=unb64(data.data!),tag=unb64(data.tag!),joined=new Uint8Array(body.length+tag.length);joined.set(body);joined.set(tag,body.length);
+   data=JSON.parse(new TextDecoder().decode(await subtle().decrypt({name:'AES-GCM',iv:unb64(data.iv!),tagLength:128},await key(password,unb64(data.salt!),'decrypt'),joined)));}
   catch{throw new Error('Senha incorreta ou backup danificado.');}
  }
  if(typeof data.format!=='number'||data.format>BACKUP_FORMAT)throw new Error('Este backup foi feito por uma versão mais nova do GCP-PDF. Atualize o programa para restaurá-lo.');

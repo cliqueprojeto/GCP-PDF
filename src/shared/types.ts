@@ -38,14 +38,14 @@ export type PdfOperation =
 export type FieldValue=string|boolean|string[];
 export interface DocumentInfo {annotations:PdfAnnotation[];id:string;name:string;path?:string;revision:number;savedRevision:number;pageCount:number;pages:PageRef[];objects:PageObject[];fields:Record<string,FieldValue>;canUndo:boolean;canRedo:boolean}
 /** Field properties, as in Acrobat's Properties dialog (appearance, options, format). */
-export interface FieldProps {name?:string;tooltip?:string;required?:boolean;read_only?:boolean;multiline?:boolean;font_size?:number;align?:'left'|'center'|'right';check_style?:'check'|'circle'|'cross'|'diamond'|'square'|'star';appearance?:{border?:string;fill?:string;text_color?:string;width?:number;style?:'solid'|'dashed'|'beveled'|'inset'|'underline'};format?:'none'|'date'|'currency'|'number'|'cpf'|'cnpj'|'cep'|'phone';options?:string[];caption?:string;action?:{type:'none'}|{type:'url';url:string}|{type:'page';page:number}|{type:'reset'}|{type:'print'}|{type:'submit';url:string}}
+export interface FieldProps {name?:string;tooltip?:string;required?:boolean;read_only?:boolean;multiline?:boolean;font_size?:number;align?:'left'|'center'|'right';check_style?:'check'|'circle'|'cross'|'diamond'|'square'|'star';appearance?:{border?:string;fill?:string;text_color?:string;width?:number;style?:'solid'|'dashed'|'beveled'|'inset'|'underline'};format?:import('./field-format-catalog').FieldFormatChoice|'none'|'date'|'currency'|'number'|'cpf'|'cnpj'|'cep'|'phone';options?:string[];caption?:string;action?:{type:'none'}|{type:'url';url:string}|{type:'page';page:number}|{type:'reset'}|{type:'print'}|{type:'submit';url:string}}
 /** Description fields of the PDF (Info dictionary), editable under Revisar > Propriedades. */
 export interface DocumentMetadata {title:string;author:string;subject:string;keywords:string;creator:string;producer:string;created?:string;modified?:string}
 export interface DocumentStats {size:number;pageCount:number;words:number;characters:number;charactersNoSpaces:number;lines:number;annotations:number;images:number;fonts:string[];pages:{page:number;words:number;width:number;height:number;content:number;images:number;fonts:number;imageCount:number;total:number}[]}
 /** A reply in a comment thread (saved as a PDF /Text annotation "in reply to" its note, as Acrobat does). */
 export interface NoteReply {id:string;author:string;text:string;createdAt:string}
 /** Input mask of a form field, read from its Acrobat format script. */
-export type FieldFormat={kind:'mask'|'date';mask:string}|{kind:'number';decimals:number;separator:number;currency:string}|{kind:'percent';decimals:number};
+export type FieldFormat={kind:'mask'|'date'|'time';mask:string}|{kind:'number';decimals:number;separator:number;currency:string}|{kind:'percent';decimals:number};
 /** A bookmark (outline item): `path` is its 1-based position in the tree; `page` the document page index (0-based) or -1 when it points elsewhere. */
 export interface Bookmark {path:number[];title:string;page:number;top:number|null;open:boolean;bold?:boolean;children:Bookmark[]}
 export type BookmarkEdit={type:'add';title:string;page:number;top?:number;parent?:number[];position?:number}|{type:'rename';path:number[];title:string}|{type:'delete';path:number[]}|{type:'move';path:number[];parent?:number[];position?:number}|{type:'set-page';path:number[];page:number;top?:number}|{type:'auto'}|{type:'style';path:number[];bold:boolean};
@@ -93,7 +93,7 @@ export interface CompressOptions {level:CompressLevel;metadata:boolean;bookmarks
 export type FieldType='text'|'date'|'checkbox'|'radio'|'combo'|'list'|'button'|'image'|'signature';
 export interface Certificate {id:string;name:string;issuer:string;validTo:string;icp:boolean;kind:string}
 export interface ProtectOptions {openPassword?:string;permissionsPassword?:string;printing:'none'|'low'|'high';changes:'none'|'pages'|'fill-sign'|'comment-fill-sign'|'any-except-extract';copy:boolean;encryption:'aes-256'|'aes-128'|'rc4-128'}
-export interface SignOptions {certificate:string;password?:string;page:string|null;rect:Rect|null;reason:string;location:string;showName:boolean;signatureImage?:string}
+export interface SignOptions {certificate:string;password?:string;page:string|null;rect:Rect|null;/** Empty signature field to sign (its page and rect give the stamp's place). */field?:string;reason:string;location:string;showName:boolean;signatureImage?:string}
 export interface QuickFile {path:string;name:string;pages?:number;error?:string}
 export interface QuickState {action:'combine'|'convert';files:QuickFile[];theme:Theme}
 export interface GcpBridge {
@@ -155,7 +155,7 @@ export interface GcpBridge {
  listFonts():Promise<string[]>;
  copyPages(id:string,pages:number[],cut:boolean,revision:number):Promise<number>;
  pastePages(id:string,index:number,revision:number):Promise<number>;
- addFormField(id:string,page:string,input:{type:FieldType;rect:Rect;options?:string[];name?:string}):Promise<string>;
+ addFormField(id:string,page:string,input:{type:FieldType;rect:Rect;options?:string[];name?:string;format?:import('./field-format-catalog').FieldFormatChoice}):Promise<string>;
  getProperties(id:string):Promise<DocumentMetadata&{version:string;encrypted:boolean;path?:string;fileSize?:number;pageCount:number;pageSize:{width:number;height:number}}>;
  documentStats(id:string):Promise<DocumentStats>;
  openFiscalXml():Promise<void>;

@@ -7,7 +7,8 @@ export type Tool =
   | { kind: "ink" }
   | { kind: "markup"; style: MarkupStyle }
   | { kind: "stamp"; dataUrl: string; name: string; signature: boolean; natural?: boolean }
-  | { kind: "field"; field: FieldType }
+  /** A form field; `preset` is a ready-made format (cpf, currency, mobile…) the field is created with. */
+  | { kind: "field"; field: FieldType; preset?: string }
   | { kind: "sign-area" }
   | { kind: "note" }
   /** Positioning a certificate signature: a ghost of the real stamp follows the pointer; a click signs there. */

@@ -13,7 +13,7 @@ import type { AppPrompt, MarkupStyle, PageObject, PdfOperation, Signature, Works
 import { ExportDialog, Modal, PromptDialog, SettingsDialog, SignatureDialog, SupportDialog, SITE } from "./Dialogs";
 import { Viewer, PageThumb, type ViewerHandle } from "./Viewer";
 import { OrganizeView, NumberingDialog, CompressDialog, type OrganizeActions } from "./Tools";
-import { ProtectDialog, CertificateDialog, FieldOptionsDialog, FieldPropsDialog, SignaturesDialog , type PlacedSignature } from "./Security";
+import { ProtectDialog, CertificateDialog, FieldOptionsDialog, FieldPropsDialog, SignaturesDialog, SignatureFieldDialog, type PlacedSignature } from "./Security";
 import { CommandPalette, HelpDialog, type Command } from "./Palette";
 import { StampDialog } from "./Stamps";
 import { LookupDialog } from "./Lookup";
@@ -40,6 +40,8 @@ import { cloneObjects, copyable } from "../shared/object-clipboard";
 import { objectBounds, translateObject } from "../shared/geometry";
 import { Home, useRecentFiles, fileKey } from "./Home";
 import { useDriveSync } from "./Backup";
+import { userRegion } from "./FieldFormatPicker";
+import { FORMAT_OPTIONS } from "../shared/field-format-catalog";
 import { useCompact, isMobileDevice, MobileTopBar, MobileMenu, usePinchZoom, mobileShell, MOBILE_ICONS as MI, TAB_ICONS, PROPERTIES_ICON, type MobileMenuItem } from "./MobileChrome";
 
 type Panel = "comments" | "pages" | "bookmarks" | "search" | "signatures" | "ai";
@@ -134,7 +136,7 @@ export default function App() {
   const [resizing, setResizing] = useState(false);
   const [tool, setToolState] = useState<Tool>({ kind: "select" }), [style, setStyle] = useState<Style>(() => ({ ...DEFAULT_STYLE, ...stored("gcp.style", {}) }));
   const [tab, setTab] = useState<Tab>("Início"), [labels, setLabels] = useState<"below" | "side" | "hidden">(() => stored("gcp.labels", "below"));
-  const [modal, setModal] = useState<"new-pdf" | "scan" | "export" | "epub" | "settings" | "support" | "signature" | "combine" | "numbering" | "compress" | "split" | "protect" | "certificate" | "signatures-check" | "field-options" | "palette" | "help" | "stamps" | "compare" | "stats" | "properties" | "print" | null>(null), [signArea, setSignArea] = useState<{ page: string; rect: import("../shared/types").Rect } | null>(null), [pendingField, setPendingField] = useState<{ page: string; rect: import("../shared/types").Rect; type: "combo" | "list" } | null>(null), [splitEvery, setSplitEvery] = useState(1), [splitMode, setSplitMode] = useState<"pages" | "size">("pages"), [splitMb, setSplitMb] = useState(5), [exportFormat, setExportFormat] = useState<ExportFormat | undefined>();
+  const [modal, setModal] = useState<"new-pdf" | "scan" | "export" | "epub" | "settings" | "support" | "signature" | "combine" | "numbering" | "compress" | "split" | "protect" | "certificate" | "signatures-check" | "field-options" | "palette" | "help" | "stamps" | "compare" | "stats" | "properties" | "print" | null>(null), [signArea, setSignArea] = useState<{ page: string; rect: import("../shared/types").Rect; field?: string } | null>(null), [signatureField, setSignatureField] = useState<{ page: string; field: string; rect: import("../shared/types").Rect } | null>(null), [pendingField, setPendingField] = useState<{ page: string; rect: import("../shared/types").Rect; type: "combo" | "list" } | null>(null), [splitEvery, setSplitEvery] = useState(1), [splitMode, setSplitMode] = useState<"pages" | "size">("pages"), [splitMb, setSplitMb] = useState(5), [exportFormat, setExportFormat] = useState<ExportFormat | undefined>();
   const [busy, setBusy] = useState(""), [toast, setToast] = useState<{ text: string; error?: boolean } | null>(null);
   const [signatures, setSignatures] = useState<Signature[]>([]), [fonts, setFonts] = useState<string[]>([]);
   const [query, setQuery] = useState(""), [activeSearch, setActiveSearch] = useState(""), [matches, setMatches] = useState<{ page: number; count: number }[]>([]), [hit, setHit] = useState(0), [searching, setSearching] = useState(false);
@@ -1155,6 +1157,7 @@ export default function App() {
                 onGotoPage={(index) => choosePage(Math.min(active.pageCount - 1, Math.max(0, index)))}
                 onFormButton={(pageId, action) => {
                   if (action.image) { void perform(() => window.gcp.setFieldImage(active.id, pageId, action.field), "Colocando a imagem no campo…"); return; }
+                  if (action.signature) { setSignatureField({ page: pageId, field: action.field, rect: action.signature }); return; }
                   if (action.url) { void perform(() => window.gcp.openFormLink(action.url!)); return; }
                   if (action.page) { choosePage(Math.min(active.pageCount, action.page) - 1); return; }
                   if (action.reset) { const cleared = Object.fromEntries(Object.entries(active.fields).map(([k, v]) => [k, typeof v === "boolean" ? false : Array.isArray(v) ? [] : ""])); void operation({ type: "set-fields", values: cleared }); notify("Formulário limpo."); return; }
@@ -1171,10 +1174,11 @@ export default function App() {
                   if (tool.kind === "sign-place" && placed) { const options = placed.options; setToolState({ kind: "select" }); setPlaced(null); void perform(async () => { const path = await window.gcp.signDocument(active.id, { ...options, page: pageId, rect }); if (path) { notify("Documento assinado digitalmente."); void window.gcp.openFiles([path]); } }); return; }
                   if (tool.kind !== "field") return;
                   if (tool.field === "combo" || tool.field === "list") { setPendingField({ page: pageId, rect, type: tool.field }); setModal("field-options"); return; }
-                  const type = tool.field;
+                  const type = tool.field, preset = FORMAT_OPTIONS.find((o) => o.id === tool.preset);
+                  const format = preset ? preset.choice(userRegion()) : undefined;
                   // Like Acrobat: back to Selecionar with the new field's properties open.
                   setToolState({ kind: "select" });
-                  void perform(async () => { const name = await window.gcp.addFormField(active.id, pageId, { type, rect }); if (name) setFieldProps({ page: pageId, name, type }); });
+                  void perform(async () => { const name = await window.gcp.addFormField(active.id, pageId, { type, rect, format: format && !(format.kind === "mask" && !format.mask) ? format : undefined }); if (name) setFieldProps({ page: pageId, name, type }); });
                 }}
                 onToolDone={(created) => { setToolState({ kind: "select" }); if (created) setSelectedObjects(new Set([created])); }}
                 onCurrentPage={(index) => { setPage(index); setSelection((old) => (old.size <= 1 ? new Set([index]) : old)); }}
@@ -1311,7 +1315,7 @@ export default function App() {
       {update && <UpdateDialog info={update} onClose={() => setUpdate(null)} onError={onError} />}
       {modal === "print" && active && <PrintDialog doc={active} current={page} selected={selectedPages} onClose={() => setModal(null)} onPrint={(input) => { setModal(null); void perform(async () => { await window.gcp.printPages(active.id, input); notify("Enviado para a impressora."); }); }} />}
       {imageEdit && <ImageEditor src={imageEdit.src} onClose={() => setImageEdit(null)} onApply={(dataUrl, aspect) => { const edit = imageEdit; setImageEdit(null); if (!edit.source) { applyImageEdit(edit.id, dataUrl, aspect); return; } const s = edit.source; void perform(async () => { await window.gcp.editSourceImage(active!.id, s.page, { image: s.image, action: "replace", dataUrl }); if (Math.abs(s.rect.width / s.rect.height - aspect) > 0.01) { const fresh = (await window.gcp.getWorkspace()).documents.find((d) => d.id === active!.id); const page = fresh?.pages.find((p) => p.id === s.page) ? s.page : s.page; await window.gcp.editSourceImage(active!.id, page, { image: s.image, action: "resize", from: s.rect, to: { ...s.rect, height: s.rect.width / aspect } }); } }, "Aplicando a imagem editada…"); }} />}
-      {fieldProps && active && <FieldPropsDialog key={fieldProps.name} name={fieldProps.name} type={fieldProps.type} onClose={() => setFieldProps(null)} onApply={(props) => { const target = fieldProps; setFieldProps(null); void perform(async () => { await window.gcp.setFormFieldProps(active.id, target.page, target.name, props); notify("Propriedades do campo aplicadas."); }, "Aplicando propriedades…"); }} />}
+      {fieldProps && active && <FieldPropsDialog key={fieldProps.name} name={fieldProps.name} type={fieldProps.type} page={active.pages.find((p) => p.id === fieldProps.page)} onClose={() => setFieldProps(null)} onApply={(props) => { const target = fieldProps; setFieldProps(null); void perform(async () => { await window.gcp.setFormFieldProps(active.id, target.page, target.name, props); notify("Propriedades do campo aplicadas."); }, "Aplicando propriedades…"); }} />}
       {documentTool && active && <DocumentToolDialog doc={active} kind={documentTool} selection={selectedPages} onClose={() => setDocumentTool(null)} onDone={(message) => notify(message)} onError={onError} />}
       {modal === "compress" && active && <CompressDialog doc={active} onClose={() => setModal(null)} onDone={(message) => notify(message)} onError={onError} />}
       {modal === "split" && active && (
@@ -1340,6 +1344,16 @@ export default function App() {
       )}
       {themeWelcomeOpen && !themeWelcomeDone && <ThemeWelcome theme={workspace.theme} onTheme={(theme) => void perform(() => window.gcp.setTheme(theme))} onClose={() => { void perform(() => window.gcp.setTheme(workspace.theme)); setThemeWelcomeDone(true); }} />}
       {modal === "settings" && <SettingsDialog theme={workspace.theme} quickActions={workspace.quickActions} onUpdateFound={(info) => { setModal(null); setUpdate(info); }} onTheme={(theme) => void perform(() => window.gcp.setTheme(theme))} labels={labels} onLabels={(value) => { setLabels(value); store("gcp.labels", value); }} onClose={() => setModal(null)} />}
+      {signatureField && active && <SignatureFieldDialog field={signatureField.field} signatures={signatures} onClose={() => setSignatureField(null)}
+        onNew={() => { setSignatureField(null); setModal("signature"); notify("Depois de salvar a assinatura, clique de novo no campo para assiná-lo."); }}
+        onCertificate={() => { const target = signatureField; setSignatureField(null); setSignArea({ page: target.page, rect: target.rect, field: target.field }); setModal("certificate"); }}
+        onImage={(signature) => { const target = signatureField; setSignatureField(null); void perform(async () => {
+          // The picture fills the field as much as it can without stretching, centred.
+          const size = await new Promise<{ w: number; h: number }>((resolve) => { const img = new Image(); img.onload = () => resolve({ w: img.naturalWidth || 1, h: img.naturalHeight || 1 }); img.onerror = () => resolve({ w: 3, h: 1 }); img.src = signature.dataUrl; });
+          const r = target.rect, scale = Math.min(r.width / size.w, r.height / size.h), width = size.w * scale, height = size.h * scale;
+          await window.gcp.applyOperation(active.id, { type: "add-object", object: { id: uid(), page: target.page, kind: "image", x: r.x + (r.width - width) / 2, y: r.y + (r.height - height) / 2, width, height, asset: "", rotation: 0 }, dataUrl: signature.dataUrl } as PdfOperation, active.revision);
+          notify("Assinatura colocada no campo.");
+        }); }} />}
       {modal === "signature" && <SignatureDialog onClose={() => setModal(null)} onSaved={setSignatures} />}
       {modal === "support" && <SupportDialog onClose={() => setModal(null)} />}
       {modal === "combine" && (

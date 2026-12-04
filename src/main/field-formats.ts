@@ -39,6 +39,8 @@ function parse(js: string): FieldFormat | null {
   if (m) return { kind: 'date', mask: m[1]! };
   m = /AFNumber_(?:Keystroke|Format)\(\s*(\d+)\s*,\s*(\d+)\s*,\s*\d+\s*,\s*\d+\s*,\s*["']([^"']*)["']/.exec(js);
   if (m) return { kind: 'number', decimals: Number(m[1]), separator: Number(m[2]), currency: m[3]! };
+  m = /AFTime_(?:Keystroke|Format)Ex\(\s*["']([^"']+)["']/.exec(js);
+  if (m) return { kind: 'time', mask: m[1]! };
   m = /AFPercent_(?:Keystroke|Format)\(\s*(\d+)/.exec(js);
   if (m) return { kind: 'percent', decimals: Number(m[1]) };
   m = /AFSpecial_(?:Keystroke|Format)\(\s*(\d)/.exec(js);

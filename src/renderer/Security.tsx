@@ -1,7 +1,9 @@
 import {t as translateUi} from "./i18n";
+import { FieldFormatPicker, readFieldProps } from "./FieldFormatPicker";
+import { validMask } from "../shared/field-format-catalog";
 import { stampLayout, type StampLayout } from "../shared/signature-stamp";
 import React, { useEffect, useState } from "react";
-import { Eye, EyeOff, LoaderCircle, Lock, ShieldCheck, BadgeCheck, ExternalLink, FileSignature, AlertTriangle, CheckCircle2, XCircle, HelpCircle } from "lucide-react";
+import { Eye, EyeOff, LoaderCircle, Lock, ShieldCheck, BadgeCheck, PenTool, ExternalLink, FileSignature, AlertTriangle, CheckCircle2, XCircle, HelpCircle } from "lucide-react";
 import type { Certificate, FieldProps, ProtectOptions, Rect, Signature } from "../shared/types";
 import { Modal } from "./Dialogs";
 import { SavedColors } from "./ColorLibrary";
@@ -65,7 +67,7 @@ export function ProtectDialog({ docId, name, onClose, onSaved, onError }: { docI
 /** PAdES signing with a system identity or a user-selected A1 PKCS#12 file. */
 export interface PlacedSignature { options: Omit<import("../shared/types").SignOptions, "page" | "rect">; width: number; height: number; lines: string[]; image?: string; layout?: StampLayout }
 const STAMP_SIZES = { small: 0.75, medium: 1, large: 1.35 } as const;
-export function CertificateDialog({ docId, area, visible = false, signatures, onClose, onSigned, onPlace, onError }: { docId: string; area: { page: string; rect: Rect } | null; visible?: boolean; signatures: Signature[]; onClose: () => void; onSigned: (path: string) => void; onPlace?: (placed: PlacedSignature) => void; onError: (e: unknown) => void }) {
+export function CertificateDialog({ docId, area, visible = false, signatures, onClose, onSigned, onPlace, onError }: { docId: string; area: { page: string; rect: Rect; field?: string } | null; visible?: boolean; signatures: Signature[]; onClose: () => void; onSigned: (path: string) => void; onPlace?: (placed: PlacedSignature) => void; onError: (e: unknown) => void }) {
   const [size, setSize] = useState<keyof typeof STAMP_SIZES>("medium");
   const [list, setList] = useState<Certificate[] | null>(null), [chosen, setChosen] = useState(""), [reason, setReason] = useState(""), [location, setLocation] = useState(""), [image, setImage] = useState(""), [busy, setBusy] = useState(false), [loadError, setLoadError] = useState("");
   const [password,setPassword]=useState("");
@@ -80,7 +82,7 @@ export function CertificateDialog({ docId, area, visible = false, signatures, on
   useEffect(() => { void window.gcp.listCertificates().then((items) => { setList(items); setChosen(items.find((c) => c.icp)?.id ?? items[0]?.id ?? ""); }).catch((e) => setLoadError(e instanceof Error ? e.message : String(e))); }, []);
   async function sign() {
     setBusy(true);
-    try { const path = await window.gcp.signDocument(docId, { certificate: chosen, ...(fromFile?{password}:{}), page: area?.page ?? null, rect: area?.rect ?? null, reason, location, showName: true, signatureImage: image || undefined }); if (path) { onSigned(path); onClose(); } }
+    try { const path = await window.gcp.signDocument(docId, { certificate: chosen, ...(fromFile?{password}:{}), page: area?.page ?? null, rect: area?.rect ?? null, field: area?.field, reason, location, showName: true, signatureImage: image || undefined }); if (path) { onSigned(path); onClose(); } }
     catch (e) { onError(e); } finally { setBusy(false); }
   }
   return (
@@ -157,8 +159,11 @@ function ColorPick({ label, value, onChange }: { label: string; value: string; o
   );
 }
 /** Properties of a form field: name, appearance (border, fill, text), behaviour and Brazilian formats. */
-export function FieldPropsDialog({ name, type, onClose, onApply }: { name: string; type: string; onClose: () => void; onApply: (props: FieldProps) => void }) {
-  const [props, setProps] = useState<FieldProps>({ name, required: false, read_only: false, font_size: 0, align: "left", appearance: { border: "#6d28d9", fill: "none", text_color: "#000000", width: 1, style: "solid" }, format: type === "date" ? "date" : "none" });
+export function FieldPropsDialog({ name, type, page, onClose, onApply }: { name: string; type: string; page?: import("../shared/types").PageRef; onClose: () => void; onApply: (props: FieldProps) => void }) {
+  const [props, setProps] = useState<FieldProps>({ name, required: false, read_only: false, font_size: 0, align: "left", appearance: { border: "#6d28d9", fill: "none", text_color: "#000000", width: 1, style: "solid" }, format: { kind: "none" } });
+  // Start from what the field has now: an existing field must not lose its settings when only one changes.
+  const [loaded, setLoaded] = useState(!page);
+  useEffect(() => { if (!page) return; let alive = true; void readFieldProps(page, name).then((current) => { if (alive && current) setProps((p) => ({ ...p, ...current, appearance: { ...p.appearance, ...current.appearance } })); }).finally(() => alive && setLoaded(true)); return () => { alive = false; }; }, [page?.base, page?.src, name]);
   const set = (patch: FieldProps) => setProps((p) => ({ ...p, ...patch }));
   const look = (patch: NonNullable<FieldProps["appearance"]>) => setProps((p) => ({ ...p, appearance: { ...p.appearance, ...patch } }));
   const textual = ["text", "date", "combo", "list", ""].includes(type), checks = type === "checkbox" || type === "radio";
@@ -184,12 +189,10 @@ export function FieldPropsDialog({ name, type, onClose, onApply }: { name: strin
               {props.action?.type === "page" && <label className="field">{translateUi("Página de destino")}<input type="number" min={1} value={props.action.page} onChange={(e) => set({ action: { type: "page", page: Math.max(1, Number(e.target.value) || 1) } })} /></label>}
             </>
           )}
-          {textual && (
-            <label className="field">{translateUi("Formato")}{" "}<select value={props.format} onChange={(e) => set({ format: e.target.value as FieldProps["format"] })}>
-                <option value="none">{translateUi("Texto livre")}</option><option value="date">{translateUi("Data (dd/mm/aaaa)")}</option><option value="currency">{translateUi("Moeda (R$ 0.000,00)")}</option><option value="number">{translateUi("Número (0.000,00)")}</option>
-                <option value="cpf">{translateUi("CPF")}</option><option value="cnpj">{translateUi("CNPJ")}</option><option value="cep">{translateUi("CEP")}</option><option value="phone">{translateUi("Telefone")}</option>
-              </select>
-            </label>
+          {textual && type !== "combo" && type !== "list" && (
+            <div className="field">{translateUi("Formato e máscara ao digitar")}
+              <FieldFormatPicker value={typeof props.format === "object" ? props.format : { kind: "none" }} onChange={(format) => set({ format })} />
+            </div>
           )}
         </section>
         <section>
@@ -210,7 +213,7 @@ export function FieldPropsDialog({ name, type, onClose, onApply }: { name: strin
       </div>
       <div className="modal-footer">
         <button className="button secondary" onClick={onClose}>{translateUi("Fechar")}</button>
-        <button className="button primary" onClick={() => onApply(props)}>{translateUi("Aplicar")}</button>
+        <button className="button primary" disabled={!loaded || (typeof props.format === "object" && props.format.kind === "mask" && !validMask(props.format.mask))} onClick={() => onApply(props)}>{translateUi("Aplicar")}</button>
       </div>
     </Modal>
   );
@@ -254,6 +257,24 @@ export function SignaturesDialog({ docId, onClose }: { docId: string; onClose: (
         <button className="button secondary" onClick={() => void window.gcp.openExternal(ITI)}><ExternalLink size={14} />{" "}{translateUi("Validar no ITI (validar.iti.gov.br)")}</button>
         <button className="button primary" onClick={onClose}>{translateUi("Fechar")}</button>
       </div>
+    </Modal>
+  );
+}
+
+/** Clicking an empty signature field: sign it with a saved signature (picture), draw a new one, or sign it
+ * with a digital certificate (ICP-Brasil A1/A3 or gov.br), which fills that very field. */
+export function SignatureFieldDialog({ field, signatures, onClose, onImage, onNew, onCertificate }: { field: string; signatures: Signature[]; onClose: () => void; onImage: (signature: Signature) => void; onNew: () => void; onCertificate: () => void }) {
+  return (
+    <Modal title={translateUi("Assinar o campo")} description={`${field} · ${translateUi("escolha como assinar")}`} onClose={onClose}>
+      <div className="signature-field-menu">
+        {signatures.length > 0 && <h3>{translateUi("Minhas assinaturas")}</h3>}
+        {signatures.map((s) => (
+          <button key={s.id} type="button" className="signature-choice" onClick={() => onImage(s)}><img src={s.dataUrl} alt="" /><span><b>{s.name}</b><br /><span className="muted">{translateUi("Coloca esta assinatura no campo")}</span></span></button>
+        ))}
+        <button type="button" className="signature-choice" onClick={onNew}><PenTool size={20} /><span><b>{translateUi("Criar nova assinatura")}</b><br /><span className="muted">{translateUi("Desenhe, digite ou importe a imagem da sua assinatura")}</span></span></button>
+        <button type="button" className="signature-choice" onClick={onCertificate}><BadgeCheck size={20} /><span><b>{translateUi("Certificado digital")}</b><br /><span className="muted">{translateUi("Assinatura com validade jurídica (ICP-Brasil A1/A3 ou gov.br), dentro deste campo")}</span></span></button>
+      </div>
+      <div className="modal-footer"><button className="button secondary" onClick={onClose}>{translateUi("Cancelar")}</button></div>
     </Modal>
   );
 }

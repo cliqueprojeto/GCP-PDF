@@ -3,6 +3,8 @@ import {printMarkup} from './print-sheet';
 import {userMessage} from '../shared/errors';
 import {launchPaths} from './launch-input';
 import {Scanner} from './scanner';
+import {DeviceDiagnostics} from './device-diagnostics';
+import {inferPrinterConnection} from '../shared/device-drivers';
 import {createDocument} from './blank-document';
 import {isReaderSearchUrl} from "../shared/reader-search";
 import {themeMode} from '../shared/themes';
@@ -68,6 +70,7 @@ const views=new Map<number,View>(),quicks=new Map<number,Quick>();let shuttingDo
 const assets=()=>join(app.getAppPath(),'assets');
 const unpacked=()=>app.isPackaged?app.getAppPath().replace(/app[.]asar$/,'app.asar.unpacked'):app.getAppPath();
 const scanner=new Scanner(join(unpacked(),'assets'));
+const diagnostics=new DeviceDiagnostics();
 const sidecar=()=>{const path=join(unpacked(),'assets','pdfcraft',process.platform==='win32'?'pdfcraft-cli.exe':'pdfcraft-cli');if(!existsSync(path))throw new Error('O motor de edição de texto não está disponível nesta instalação.');return path;};
 const engine=new PdfCraftSession(sidecar);
 const certificateFiles=new CertificateFiles();
@@ -476,6 +479,14 @@ function registerIpc(){
    else {id=await store.add(bytes,'Digitalização.pdf');activate(view,id);}
    // Transfer is complete before prompting for a save; canceling Save keeps the open document.
    scanner.release(view.window.id);return id;
+  },
+  diagnoseDevices:(_view,input:{kind:'scanner'|'printer';errorText?:string;deviceName?:string;knownDevices?:string[]})=>{
+   if(!input||(input.kind!=='scanner'&&input.kind!=='printer'))throw new Error('Tipo de diagnóstico inválido.');
+   return diagnostics.diagnose(input);
+  },
+  runDeviceFix:(_view,actionId:string)=>{
+   if(typeof actionId!=='string'||!actionId.trim())throw new Error('Ação de diagnóstico inválida.');
+   return diagnostics.runFix(actionId);
   },
   activateDocument:(view,id)=>{own(view,id);activate(view,id);},
   closeDocument:closeTab,
@@ -978,7 +989,18 @@ function registerIpc(){
    return {...read,...edited,path:doc.path,fileSize:doc.path?(await stat(doc.path).catch(()=>null))?.size:undefined,pageCount:doc.model.pages.length,pageSize:{width:base.width,height:base.height}};
   },
   documentStats:async(view,id)=>{own(view,id);action(view,'progress:Analisando o documento…');try{return await documentStats(await store.materialize(id),(done,total)=>action(view,`progress:Analisando página ${done} de ${total}…`));}finally{action(view,'progress:');}},
-  listPrinters:async view=>(await view.window.webContents.getPrintersAsync()).map(p=>({name:p.name,displayName:p.displayName||p.name,isDefault:!!(p as {isDefault?:boolean}).isDefault})),
+  listPrinters:async view=>(await view.window.webContents.getPrintersAsync()).map(p=>{
+   const extra=p as unknown as {isDefault?:boolean;description?:string;status?:number;options?:Record<string,string>};
+   const uri=extra.options?.['device-uri']??extra.options?.['printer-uri-supported']??extra.options?.['system_driverinfo']??'';
+   return {
+    name:p.name,
+    displayName:p.displayName||p.name,
+    isDefault:!!extra.isDefault,
+    description:extra.description||undefined,
+    connection:inferPrinterConnection(p.name,extra.description??'',uri),
+    status:extra.status===0?'Pronta':extra.status===1?'Pausada':extra.status===2?'Erro':undefined,
+   };
+  }),
   printPreview:async(view,id,pages:number[])=>{
    const count=own(view,id).model.pages.length;
    if(!Array.isArray(pages)||!pages.length||pages.length>16||pages.some(p=>!Number.isInteger(p)||p<0||p>=count))throw new Error('Escolha as páginas a imprimir.');

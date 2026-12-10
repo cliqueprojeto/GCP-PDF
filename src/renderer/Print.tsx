@@ -1,8 +1,10 @@
 import {t as translateUi} from "./i18n";
 import React, { useEffect, useMemo, useState } from "react";
-import { Printer, ChevronLeft, ChevronRight } from "lucide-react";
+import { Printer, ChevronLeft, ChevronRight, RefreshCw, Usb, Wifi, Wrench } from "lucide-react";
 import type { DocumentInfo } from "../shared/types";
+import type { PrinterInfo } from "../shared/scanner";
 import { Modal } from "./Dialogs";
+import { DeviceDiagnosticsModal } from "./DeviceDiagnosticsModal";
 import { DEFAULT_PRINT_LAYOUT, PRINT_GRIDS, PRINT_MARGIN_SIDES, PRINT_PAPERS, printSheet, printSheets, type PrintLayout, type PrintRaster } from "../shared/print-layout";
 
 const marginLabels = { top: "Superior", right: "Direita", bottom: "Inferior", left: "Esquerda" };
@@ -23,10 +25,17 @@ function parseRange(text: string, count: number): number[] | null {
 }
 /** Print with an on-screen preview of exactly the pages that will be printed. */
 export function PrintDialog({ doc, current, selected, onClose, onPrint }: { doc: DocumentInfo; current: number; selected: number[]; onClose: () => void; onPrint: (input: Parameters<typeof window.gcp.printPages>[1]) => void }) {
-  const [printers, setPrinters] = useState<{ name: string; displayName: string; isDefault: boolean }[]>([]), [printer, setPrinter] = useState("");
+  const [printers, setPrinters] = useState<PrinterInfo[]>([]), [printer, setPrinter] = useState(""), [loadingPrinters, setLoadingPrinters] = useState(false), [showDiag, setShowDiag] = useState(false);
   const [range, setRange] = useState<Range>("all"), [custom, setCustom] = useState(`1-${doc.pageCount}`), [copies, setCopies] = useState(1);
   const [color, setColor] = useState(true), [duplex, setDuplex] = useState<"simplex" | "longEdge" | "shortEdge">("simplex"), [quality, setQuality] = useState<"normal" | "high">("normal"), [at, setAt] = useState(0);
-  useEffect(() => { void window.gcp.listPrinters().then((list) => { setPrinters(list); setPrinter((list.find((p) => p.isDefault) ?? list[0])?.name ?? ""); }).catch(() => {}); }, []);
+  const refreshPrinters = () => {
+    setLoadingPrinters(true);
+    void window.gcp.listPrinters().then((list) => {
+      setPrinters(list);
+      setPrinter((currentPrinter) => (list.some((p) => p.name === currentPrinter) ? currentPrinter : (list.find((p) => p.isDefault) ?? list[0])?.name ?? ""));
+    }).catch(() => {}).finally(() => setLoadingPrinters(false));
+  };
+  useEffect(() => { refreshPrinters(); }, []);
   const pages = useMemo(() => range === "all" ? doc.pages.map((_, i) => i) : range === "current" ? [current] : range === "selected" ? [...selected].sort((a, b) => a - b) : parseRange(custom, doc.pageCount) ?? [], [range, custom, current, selected, doc]);
   const [layout, setLayout] = useState(DEFAULT_PRINT_LAYOUT);
   const [preview, setPreview] = useState<{ key: string; images: PreviewPage[]; failed?: boolean }>();
@@ -65,12 +74,36 @@ export function PrintDialog({ doc, current, selected, onClose, onPrint }: { doc:
     setLayout(previous => ({ ...previous, [key]: value }));
   const sheet = geometry.sheet;
   const slots = sheet && activePreview?.images.map((image, index) => ({ image, cell: sheet.cell(index, image) }));
+  const activePrinter = printers.find((p) => p.name === printer);
   return (
+    <>
     <Modal title={translateUi("Imprimir")} description={`${doc.name} · ${pages.length} ${translateUi(pages.length === 1 ? "página" : "páginas")}${copies > 1 ? ` × ${copies} ${translateUi("cópias")}` : ""}`} onClose={onClose} wide className="print-modal">
       <div className="print-dialog">
         <aside className="print-options">
-          <label className="field">{translateUi("Impressora")}{" "}<select value={printer} onChange={(e) => setPrinter(e.target.value)}>{!printers.length && <option value="">{translateUi("Nenhuma impressora disponível")}</option>}{printers.map((p) => <option key={p.name} value={p.name}>{p.displayName}{p.isDefault ? translateUi(" (padrão)") : ""}</option>)}</select>
-          </label>
+          <div className="field">
+            <span>{translateUi("Impressora")}</span>
+            <div className="print-printer-row">
+              <select aria-label={translateUi("Impressora")} value={printer} onChange={(e) => setPrinter(e.target.value)}>
+                {!printers.length && <option value="">{translateUi("Nenhuma impressora disponível")}</option>}
+                {printers.map((p) => <option key={p.name} value={p.name}>{p.displayName}{p.isDefault ? translateUi(" (padrão)") : ""}</option>)}
+              </select>
+              <button type="button" className="icon-button" aria-label={translateUi("Atualizar impressoras")} title={translateUi("Atualizar impressoras")} disabled={loadingPrinters} onClick={refreshPrinters}>
+                <RefreshCw size={15} className={loadingPrinters ? "spin" : ""} />
+              </button>
+            </div>
+            <div className="print-printer-meta">
+              <span>
+                {activePrinter?.connection === "network" ? <><Wifi size={12} style={{ verticalAlign: "-2px", marginRight: 4 }} />Wi-Fi / Rede</>
+                  : activePrinter?.connection === "usb" ? <><Usb size={12} style={{ verticalAlign: "-2px", marginRight: 4 }} />Cabo USB</>
+                  : activePrinter?.connection === "virtual" ? translateUi("Impressora virtual")
+                  : activePrinter ? translateUi("Conectada") : translateUi("USB ou Wi-Fi")}
+                {activePrinter?.status ? ` · ${activePrinter.status}` : ""}
+              </span>
+              <button type="button" className="print-diag-link" onClick={() => setShowDiag(true)}>
+                <Wrench size={12} /> {translateUi("Diagnóstico e drivers")}
+              </button>
+            </div>
+          </div>
           <div className="field">{translateUi("Páginas")}{" "}<div className="radio-list">
               {([["all", "Todas", doc.pageCount], ["current", "Página atual", current + 1], ["selected", "Selecionadas", selected.length], ["custom", "Intervalo", undefined]] as const).map(([value, label, number]) => (
                 <label key={value} className="check-row"><input type="radio" name="print-range" checked={range === value} disabled={value === "selected" && !selected.length} onChange={() => setRange(value)} /> {translateUi(label)}{number !== undefined && ` (${number})`}</label>
@@ -159,9 +192,20 @@ export function PrintDialog({ doc, current, selected, onClose, onPrint }: { doc:
         </div>
       </div>
       <div className="modal-footer">
+        <button className="button secondary" onClick={() => { onClose(); void window.gcp.printDocument(doc.id); }}>{translateUi("Diálogo do sistema")}</button>
         <button className="button secondary" onClick={onClose}>{translateUi("Cancelar")}</button>
         <button className="button primary" disabled={!pages.length || !printer || !sheet} onClick={() => onPrint({ pages, printer, copies, color, duplex, quality, layout })}><Printer size={15} />{" "}{translateUi("Imprimir")}</button>
       </div>
     </Modal>
+    {showDiag && (
+      <DeviceDiagnosticsModal
+        kind="printer"
+        deviceName={activePrinter?.displayName}
+        knownDevices={printers.map((p) => p.displayName)}
+        onClose={() => setShowDiag(false)}
+        onDevicesChanged={refreshPrinters}
+      />
+    )}
+    </>
   );
 }

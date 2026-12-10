@@ -1,6 +1,6 @@
 import type {PrintRaster, PrintRequest} from './print-layout';
 import type {Theme} from './themes';
-import type {BlankOptions,ScanOptions,ScannerDevice,ScannerCapabilities,ScanPage,ScanSelection} from './scanner';
+import type {BlankOptions,DeviceDiagnosticReport,DeviceFixResult,PrinterInfo,ScanOptions,ScannerDevice,ScannerCapabilities,ScanPage,ScanSelection} from './scanner';
 import type {LanguagePreference,LanguageSettings} from './locale';
 /** A page of an open document: page `src` (zero based) of the immutable PDF `base`, plus an extra
  * clockwise rotation. Page structure edits only rewrite these references, so they are instant. */
@@ -137,6 +137,8 @@ export interface GcpBridge {
  cancelScan():Promise<void>;
  discardScans():Promise<void>;
  finishScans(pages:ScanSelection[],target?:{id:string;revision:number;index:number}):Promise<string>;
+ diagnoseDevices(input:{kind:'scanner'|'printer';errorText?:string;deviceName?:string;knownDevices?:string[]}):Promise<DeviceDiagnosticReport>;
+ runDeviceFix(actionId:string):Promise<DeviceFixResult>;
  activateDocument(id:string):Promise<void>;
  closeDocument(id:string):Promise<void>;
  detachDocument(id:string):Promise<void>;
@@ -159,7 +161,7 @@ export interface GcpBridge {
  getProperties(id:string):Promise<DocumentMetadata&{version:string;encrypted:boolean;path?:string;fileSize?:number;pageCount:number;pageSize:{width:number;height:number}}>;
  documentStats(id:string):Promise<DocumentStats>;
  openFiscalXml():Promise<void>;
- listPrinters():Promise<{name:string;displayName:string;isDefault:boolean}[]>;
+ listPrinters():Promise<PrinterInfo[]>;
  printPreview(id:string,pages:number[]):Promise<PrintRaster[]>;
  printPages(id:string,input:PrintRequest):Promise<void>;
  setFormFieldProps(id:string,page:string,field:string,props:FieldProps):Promise<void>;

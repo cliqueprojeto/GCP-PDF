@@ -1,5 +1,15 @@
 # Histórico de versões do GCP-PDF
 
+## 0.17.0 — 10/12/2026
+
+- Correção definitiva na digitalização pelo Windows (WIA) com scanners Brother (como o ADS-1000W) e outros modelos WIA 2.0: eliminada a falha de conversão de formato (InvalidCastException), com ajuste seguro de resolução e área de papel.
+- Nova janela de digitalização redesenhada: layout limpo sem campos estourados e sem barras de rolagem duplas, com indicador de conexão (USB ou Wi-Fi), botão de girar todas as páginas e intercalação rápida de frente e verso para duplex manual.
+- Digitalização contínua em lote (ADF) e frente e verso (duplex) aprimorados no Windows, Linux e macOS: digitalize todas as folhas do alimentador de uma só vez, com término limpo quando o papel acaba.
+- Descoberta de scanners Wi-Fi e rede também no macOS (AirScan/Bonjour), além de Windows (WSD/WIA) e Linux (SANE/AirScan).
+- Novo Diagnóstico inteligente e assistente de drivers para scanners e impressoras (USB e Wi-Fi): verifica serviços do sistema (WIA, Spooler, SANE, AirScan, ipp-usb, CUPS e Avahi), identifica marcas e modelos conectados, explica a causa de erros e instala pacotes universais ou abre o driver oficial do modelo com um clique.
+- Janela de impressão melhorada: botão para atualizar impressoras USB e Wi-Fi sem fechar a janela, indicador de tipo de conexão, diagnóstico integrado e acesso direto ao diálogo do sistema.
+
+
 ## 0.16.0 — 04/12/2026
 
 - Links nos documentos abrem com um clique: endereços de sites e e-mails, inclusive os escritos como texto, abrem no navegador ou no programa de e-mail, e links internos levam à página certa.

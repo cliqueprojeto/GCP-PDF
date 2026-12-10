@@ -38,6 +38,7 @@ Os arquivos ficam **sempre no seu computador**: sem conta, sem envio para servid
 
 | Versão | Destaques |
 |---|---|
+| **0.17.0** | **Digitalização renovada**: correção definitiva no Windows (WIA) para Brother ADS-1000W e scanners WIA 2.0; interface redesenhada sem elementos estourados; **lote contínuo (ADF)** e **duplex** no Windows, Linux e macOS (USB e Wi-Fi); **intercalação frente/verso** para duplex manual; **diagnóstico inteligente e assistente de drivers** para scanners e impressoras |
 | **0.16.0** | **Links clicáveis** nos documentos; **backup e sincronização com o Google Drive** das assinaturas e configurações; **formulários** com data no formato do idioma, ferramentas de CPF, CNPJ, CEP, telefone, moeda e formato personalizado com máscara ao digitar; **campo de assinatura** que assina com imagem ou certificado; **atualizações instaladas pelo próprio programa** no Linux, macOS e Android |
 | **0.15.0** | Prévia de impressão por folha, controle de papel, margens e escala, contraste revisado nos seis temas e melhor reconhecimento dos modos de cor do scanner no Linux |
 | **0.14.1** | Conversões para Word e PowerPoint sem textos sobrepostos em tabelas e formulários; páginas escaneadas com OCR antigo viram texto editável; no Android, o toque posiciona o cursor na edição e a tela Organizar rola com o dedo |
@@ -73,8 +74,8 @@ O histórico completo está em [HISTORICO.md](HISTORICO.md).
 ### 🗂️ Organizar e formulários
 
 - **Páginas**: girar, excluir, extrair, copiar, colar e reordenar arrastando; combinar vários arquivos e dividir em partes; numeração de páginas e **Bates**.
-- **Imprimir no computador**: prévia por folha com A4 e margem de 10 mm por padrão, orientação, formatos de papel predefinidos e personalizados, escala e até 16 páginas por folha.
-- **Criar e digitalizar**: PDFs em branco com papel e orientação; digitalização por scanner com **OCR local** automático ([detalhes](docs/digitalizacao.md)).
+- **Imprimir no computador**: prévia por folha com A4 e margem de 10 mm por padrão, orientação, formatos de papel predefinidos e personalizados, escala, até 16 páginas por folha, atualização de impressoras **USB e Wi-Fi**, diagnóstico de drivers e acesso ao diálogo do sistema.
+- **Criar e digitalizar**: PDFs em branco com papel e orientação; digitalização por scanner **USB e Wi-Fi** com **lote contínuo (ADF)**, **frente e verso (duplex)**, intercalação manual frente/verso, **OCR local** automático e **diagnóstico inteligente de drivers** ([detalhes](docs/digitalizacao.md)).
 - **Formulários**: campos de texto, data, hora, moeda, número, porcentagem, CPF, CNPJ, CEP, celular, telefone, seleção, lista, imagem, assinatura e botões com ações; data no formato do seu idioma, máscara automática ao digitar e **formato personalizado** (9 número, A letra, O letra ou número, X qualquer); campo de assinatura que assina com a sua imagem ou com certificado digital dentro do próprio campo; reconhecimento automático e exportação em CSV.
 
 ### ✍️ Assinar e proteger

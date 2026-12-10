@@ -6,15 +6,15 @@ O botão **Digitalizar para PDF** abre o assistente local. Escolha o scanner ou 
 
 Após cada aquisição, revise a prévia, gire, reordene ou remova as páginas. Escolha **Digitalizar mais páginas** para continuar, ou **Finalizar e salvar PDF**. Também é possível inserir após a página atual de um PDF aberto; essa inserção pode ser desfeita. Cancelar a caixa Salvar mantém o documento aberto para salvar depois. Fechar o assistente com páginas pede confirmação de descarte.
 
-## Drivers por sistema
+## Drivers e diagnóstico por sistema
 
-- **Windows x64:** driver compatível com WIA e serviço Aquisição de Imagens do Windows. A opção “Usar interface do scanner” abre as propriedades do item selecionado no driver. Drivers exclusivamente TWAIN não são atendidos por esta integração.
-- **Linux x64:** `scanimage` e driver SANE. Debian/Ubuntu: pacote `sane-utils`; Fedora: `sane-backends`; Arch, BigLinux e Manjaro: `sane`. O aplicativo não instala drivers. Instale o pacote pela ferramenta de software da distribuição e, quando necessário, o driver do fabricante.
-- **macOS Intel e Apple Silicon:** driver ICA compatível com Image Capture. O auxiliar nativo é compilado para a arquitetura do pacote. Usa a interface do GCP-PDF; não abre uma interface proprietária do fabricante.
+- **Windows x64:** driver compatível com WIA (USB e Wi-Fi/WSD) e serviço Aquisição de Imagens do Windows (`stisvc`). A conversão para PNG usa `.NET System.Drawing` com fallback seguro, compatível com drivers WIA 2.0 (como Brother ADS-1000W). A opção “Usar interface do scanner” abre as propriedades do driver.
+- **Linux x64:** `scanimage` (SANE), `sane-airscan` (suporte universal Wi-Fi eSCL/WSD) e `ipp-usb` (suporte USB sem driver). O botão **Diagnóstico e drivers** identifica a distribuição (Arch/Omarchy, Debian/Ubuntu, Fedora, openSUSE) e instala automaticamente os pacotes universais e drivers da marca quando solicitado.
+- **macOS Intel e Apple Silicon:** driver ICA / AirScan compatível com Image Capture para scanners **USB e Wi-Fi (Bonjour)**.
 
-As origens exibidas vêm do driver. No Linux, o assistente também consulta os modos de cor de cada origem. Duplex automático aparece quando ele o oferece; depende também do alimentador e do equipamento. Sem duplex, digitalize a frente, vire a folha e digitalize o verso, ajustando a ordem na prévia. Windows e Linux adquirem uma folha por vez (duas imagens quando a origem é duplex); o alimentador ICA no macOS pode adquirir todas as folhas carregadas.
+As origens exibidas vêm do driver. No alimentador automático (ADF), a opção **Digitalização contínua (lote)** digitaliza todas as folhas carregadas de uma vez (frente ou frente e verso, quando oferecido pelo driver). Sem duplex automático, digitalize a frente, vire o maço, digitalize o verso e use **Intercalar frente/verso** na prévia.
 
-O driver pode recusar resolução, modo ou papel incompatíveis. Escolha outra opção; o app não altera esses parâmetros silenciosamente. Na interface WIA, as opções do próprio driver controlam a aquisição; o papel escolhido no GCP-PDF define o tamanho da página PDF.
+Em caso de erro ou equipamento não listado, abra **Diagnóstico e drivers** para verificar serviços do sistema, hardware USB/Wi-Fi detectado e buscar ou instalar o driver oficial do modelo.
 
 ## Recuperação e limites
 

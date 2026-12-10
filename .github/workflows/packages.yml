@@ -5,7 +5,7 @@ on:
       release_tag:
         description: Release existente que receberá os instaladores
         required: true
-        default: v0.16.0
+        default: v0.17.0
   # Chamado pela publicação completa (release.yml), logo depois de a release ser criada.
   workflow_call:
     inputs:

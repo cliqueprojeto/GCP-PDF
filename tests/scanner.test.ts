@@ -25,8 +25,9 @@ test('blank PDF preserves requested size, orientation and count; rejects invalid
  for(const pages of [0,501,1.5,NaN])assert.throws(()=>blankOptions({paper:'A4',landscape:false,pages}));assert.throws(()=>scanOptions({...options,dpi:2400}));
  assert.equal((await PDFDocument.load(await createDocument())).getPageCount(),1);
 });
-test('SANE inventory and source parsing preserve USB device identity and source names',()=>{
- assert.deepEqual(saneDevices('escl:https://host:443/eSCL/\tHP Scan\n'),[{id:'escl:https://host:443/eSCL/',name:'HP Scan'}]);
+test('SANE inventory and source parsing preserve USB/Wi-Fi device identity and source names',()=>{
+ assert.deepEqual(saneDevices('escl:https://host:443/eSCL/\tHP Scan\n'),[{id:'escl:https://host:443/eSCL/',name:'HP Scan',transport:'network'}]);
+ assert.deepEqual(saneDevices('brother4:bus2;dev1\tBrother ADS-1000W USB\n'),[{id:'brother4:bus2;dev1',name:'Brother ADS-1000W USB',transport:'usb'}]);
  assert.deepEqual(saneSources('  --source Flatbed|Automatic Document Feeder(left aligned,Duplex) [Flatbed]\n'),['Flatbed','Automatic Document Feeder(left aligned,Duplex)']);
  assert.ok(saneArguments(options,'/tmp/test').includes('usb:001'));assert.ok(saneArguments(options,'/tmp/test').includes('--batch-count=1'));
 });
@@ -105,3 +106,45 @@ for(const platform of ['win32','darwin','android'] as const){
   }
  });
 }
+
+test('continuous ADF batch scanning captures multiple pages and treats feeder-empty as normal completion',async()=>{
+ const png=createCanvas(40,60).toBuffer('image/png');
+ const scanner=new Scanner('','linux',async(_file,args)=>{
+  if(args.includes('--formatted-device-list'))return 'brother4:net1;dev0\tBrother ADS-1000W\n';
+  if(args.includes('--help'))return '  --source Automatic Document Feeder(left aligned)|Automatic Document Feeder(left aligned,Duplex) [Automatic Document Feeder(left aligned)]\n  --mode Color|Gray|Black & White [Color]\n';
+  assert.ok(args.includes('--batch-count=100'));
+  const folder=args.find(a=>a.startsWith('--batch='))!.slice(8).replace(/[/\\]page-%04d.png$/,'');
+  for(let i=1;i<=4;i++)await writeFile(join(folder,`page-000${i}.png`),png);
+  throw new Error('scanimage: sane_start: Document feeder out of documents');
+ });
+ try{
+  const pages=await scanner.acquire(1,{
+   device:'brother4:net1;dev0',
+   source:'Automatic Document Feeder(left aligned,Duplex)',
+   dpi:300,color:'color',paper:'A4',nativeUi:false,ocr:false,batch:true,
+  },async bytes=>bytes);
+  assert.equal(pages.length,4);
+  assert.equal(pages[0]!.warning,undefined);
+ }finally{await scanner.clear(1);}
+});
+
+test('manual duplex interleaving orders front and back scans accurately',async()=>{
+ const {interleaveDuplexPages}=await import('../src/shared/scanner');
+ assert.deepEqual(interleaveDuplexPages(['F1','F2','F3','B3','B2','B1'],true),['F1','B1','F2','B2','F3','B3']);
+ assert.deepEqual(interleaveDuplexPages(['F1','F2','B1','B2'],false),['F1','B1','F2','B2']);
+});
+
+test('Windows WIA and macOS ICA helpers implement safe PNG conversion, Wi-Fi discovery and batch support',async()=>{
+ const {readFile}=await import('node:fs/promises');
+ const wia=await readFile(join(process.cwd(),'assets','scanner','wia.ps1'),'utf8');
+ assert.doesNotMatch(wia,/New-Object\s+-ComObject\s+WIA\.ImageProcess/i,'wia.ps1 must not instantiate WIA.ImageProcess Convert filter');
+ assert.match(wia,/System\.Drawing/);
+ assert.match(wia,/Save-WiaImageAsPng/);
+ assert.match(wia,/0x80210003/);
+ assert.match(wia,/3096/);
+ const swift=await readFile(join(process.cwd(),'assets','scanner','Scanner.swift'),'utf8');
+ assert.match(swift,/ICDeviceLocationTypeMask\.bonjour/);
+ assert.match(swift,/ICDeviceLocationTypeMask\.shared/);
+ assert.match(swift,/duplexScanningEnabled/);
+});
+

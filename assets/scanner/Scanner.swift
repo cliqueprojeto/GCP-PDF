@@ -25,9 +25,9 @@ final class ScannerClient: NSObject, ICDeviceBrowserDelegate, ICScannerDeviceDel
     func fail(_ text: String) { finish(nil, NSError(domain: "GCPScanner", code: 1, userInfo: [NSLocalizedDescriptionKey: text])) }
 
     func transport(for device: ICScannerDevice) -> String {
-        let type = device.transportType ?? ""
-        if type == ICTransportTypeTCPIP || type == ICTransportTypeBonjour { return "network" }
-        if type == ICTransportTypeUSB || type == ICTransportTypeFireWire { return "usb" }
+        let type = (device.transportType ?? "").lowercased()
+        if type.contains("tcp") || type.contains("bonjour") || type.contains("network") || type.contains("ip") { return "network" }
+        if type.contains("usb") || type.contains("firewire") { return "usb" }
         return "unknown"
     }
 

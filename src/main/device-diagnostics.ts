@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { shell } from 'electron';
 import type {
   DetectedHardware,
@@ -30,14 +31,8 @@ const defaultRun: DiagnosticRunner = (file, args, timeout = 20_000) =>
 export type LinuxDistroFamily = 'arch' | 'debian' | 'fedora' | 'suse' | 'unknown';
 
 export function detectLinuxDistro(osReleaseContent?: string): { family: LinuxDistroFamily; label: string } {
-  let content = osReleaseContent;
-  if (content === undefined) {
-    try {
-      content = readFileSync('/etc/os-release', 'utf8');
-    } catch {
-      return { family: 'unknown', label: 'Linux' };
-    }
-  }
+  const content = osReleaseContent ?? '';
+  if (!content) return { family: 'unknown', label: 'Linux' };
   const id = /^ID=(.*)$/m.exec(content)?.[1]?.replace(/["']/g, '').trim().toLowerCase() ?? '';
   const idLike = /^ID_LIKE=(.*)$/m.exec(content)?.[1]?.replace(/["']/g, '').trim().toLowerCase() ?? '';
   const pretty = /^PRETTY_NAME=(.*)$/m.exec(content)?.[1]?.replace(/["']/g, '').trim() ?? 'Linux';
@@ -228,11 +223,17 @@ export class DeviceDiagnostics {
     return { kind: input.kind, platform: 'win32', summary, checks, hardware, suggestions, errorDiagnosis };
   }
 
+  private async loadLinuxDistro() {
+    if (this.osRelease !== undefined) return detectLinuxDistro(this.osRelease);
+    const content = await readFile('/etc/os-release', 'utf8').catch(() => '');
+    return detectLinuxDistro(content);
+  }
+
   private async diagnoseLinux(
     input: { kind: 'scanner' | 'printer'; deviceName?: string; knownDevices?: string[] },
     errorDiagnosis?: DeviceDiagnosticReport['errorDiagnosis'],
   ): Promise<DeviceDiagnosticReport> {
-    const distro = detectLinuxDistro(this.osRelease);
+    const distro = await this.loadLinuxDistro();
     const checks: DeviceDiagnosticCheck[] = [];
     const hardware: DetectedHardware[] = [];
     const suggestions: string[] = [];
@@ -446,7 +447,7 @@ export class DeviceDiagnostics {
     }
 
     if (this.platform === 'linux') {
-      const distro = detectLinuxDistro(this.osRelease);
+      const distro = await this.loadLinuxDistro();
       if (actionId === 'start-cups-service' || actionId === 'start-avahi-service') {
         const units = actionId === 'start-cups-service' ? ['cups', 'avahi-daemon'] : ['avahi-daemon'];
         const res = await this.execute('/usr/bin/pkexec', ['systemctl', 'enable', '--now', ...units], 60_000);

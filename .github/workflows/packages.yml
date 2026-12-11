@@ -32,7 +32,7 @@ jobs:
           - os: ubuntu-22.04
             platform: linux
             arch: x64
-          - os: macos-15
+          - os: macos-14
             platform: mac
             arch: arm64
           - os: macos-15-intel
@@ -184,4 +184,4 @@ jobs:
           gh release view "$RELEASE_TAG"
           cd installers
           sha256sum * > SHA256SUMS-linux-macOS.txt
-          gh release upload "$RELEASE_TAG" ./*
+          gh release upload "$RELEASE_TAG" ./* --clobber

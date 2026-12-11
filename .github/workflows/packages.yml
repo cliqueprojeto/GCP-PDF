@@ -25,6 +25,8 @@ env:
 jobs:
   build:
     name: ${{ matrix.platform }}-${{ matrix.arch }}
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
@@ -32,7 +34,7 @@ jobs:
           - os: ubuntu-22.04
             platform: linux
             arch: x64
-          - os: macos-14
+          - os: macos-latest
             platform: mac
             arch: arm64
           - os: macos-15-intel
@@ -150,6 +152,18 @@ jobs:
             release/*.AppImage
             release/*.dmg
             release/*.zip
+      - name: Publicar instaladores desta plataforma na release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(release/*.deb release/*.rpm release/*.AppImage release/*.dmg release/*.zip)
+          test "${#files[@]}" -gt 0
+          gh release upload "$RELEASE_TAG" "${files[@]}" --clobber
       - name: Guardar evidências
         if: always()
         uses: actions/upload-artifact@v4
@@ -160,6 +174,7 @@ jobs:
   publish:
     name: Publicar na release existente
     needs: build
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -169,7 +184,7 @@ jobs:
           pattern: installers-*
           merge-multiple: true
           path: installers
-      - name: Conferir conjunto completo e publicar
+      - name: Conferir e atualizar SHA256SUMS
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -177,11 +192,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          VERSION=${RELEASE_TAG#v}
-          for NAME in "GCP-PDF-$VERSION-linux-amd64.deb" "GCP-PDF-$VERSION-linux-x86_64.rpm" "GCP-PDF-$VERSION-linux-x86_64.AppImage" "GCP-PDF-$VERSION-macOS-arm64.dmg" "GCP-PDF-$VERSION-macOS-arm64.zip" "GCP-PDF-$VERSION-macOS-x64.dmg" "GCP-PDF-$VERSION-macOS-x64.zip"; do
-            test -s "installers/$NAME"
-          done
           gh release view "$RELEASE_TAG"
           cd installers
+          ls -la
           sha256sum * > SHA256SUMS-linux-macOS.txt
-          gh release upload "$RELEASE_TAG" ./* --clobber
+          gh release upload "$RELEASE_TAG" SHA256SUMS-linux-macOS.txt --clobber

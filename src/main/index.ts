@@ -4,6 +4,7 @@ import {userMessage} from '../shared/errors';
 import {launchPaths} from './launch-input';
 import {Scanner} from './scanner';
 import {DeviceDiagnostics} from './device-diagnostics';
+import {optimizePdfBytes,splitPagesBySize,type CompressResult} from './pdf-compress';
 import {inferPrinterConnection} from '../shared/device-drivers';
 import {createDocument} from './blank-document';
 import {isReaderSearchUrl} from "../shared/reader-search";
@@ -297,27 +298,18 @@ async function engineEdit(view:View,id:string,page:string,run:(base:string,bytes
  catch(error){await engine.forget(ref.base);throw error;}
  finally{notify();}
 }
-const LEVELS:Record<string,Record<string,unknown>>={
- lossless:{color:{downsample:false,compression:'retain'},gray:{downsample:false,compression:'retain'}},
- high:{color:{downsample:true,ppi:200,above_ppi:300,compression:'jpeg',quality:85},gray:{downsample:true,ppi:200,above_ppi:300,compression:'jpeg',quality:85}},
- medium:{color:{downsample:true,ppi:150,above_ppi:225,compression:'jpeg',quality:60},gray:{downsample:true,ppi:150,above_ppi:225,compression:'jpeg',quality:60}},
- low:{color:{downsample:true,ppi:110,above_ppi:165,compression:'jpeg',quality:45},gray:{downsample:true,ppi:110,above_ppi:165,compression:'jpeg',quality:45}},
- extreme:{color:{downsample:true,ppi:72,above_ppi:100,compression:'jpeg',quality:30},gray:{downsample:true,ppi:72,above_ppi:100,compression:'jpeg',quality:30}},
-};
 /** Compressed copies by document revision and settings, so previewing then applying runs once. */
-const compressed=new Map<string,{revision:number;bytes:Uint8Array;original:number}>();
+const compressed=new Map<string,{revision:number}&CompressResult>();
 const isOpen=(id:string)=>{try{store.get(id);return true;}catch{return false;}};
 async function compressDocument(id:string,options:CompressOptions){
- if(!options||!LEVELS[options.level])throw new Error('Escolha um nível de compressão.');
  const doc=store.get(id),key=`${id}:${JSON.stringify(options)}`,known=compressed.get(key);
  if(known&&known.revision===doc.revision)return known;
- const source=await store.materialize(id),discard=[options.metadata&&'metadata',options.bookmarks&&'bookmarks',options.attachments&&'attachments',options.comments&&'comments',options.comments&&'form-fields'].filter(Boolean);
- let bytes:Uint8Array=await engine.optimize(source,{preset:'standard',discard_thumbnails:true,object_streams:true,lzw_to_flate:true,flate_unencoded:true,merge_fragments:true,...LEVELS[options.level],...(discard.length?{discard}:{})});
- if(bytes.length>=source.length)bytes=source;
+ const source=await store.materialize(id);
+ const result=await optimizePdfBytes(source,options,(bytes,args)=>engine.optimize(bytes,args));
  // Copies of older revisions and of closed documents are whole PDFs in memory: keep only the current few.
  for(const [other,value] of compressed)if((other.startsWith(`${id}:`)&&value.revision!==doc.revision)||!isOpen(other.slice(0,other.indexOf(':'))))compressed.delete(other);
  while(compressed.size>=6)compressed.delete(compressed.keys().next().value!);
- const entry={revision:doc.revision,bytes,original:source.length};compressed.set(key,entry);return entry;
+ const entry={revision:doc.revision,...result};compressed.set(key,entry);return entry;
 }
 function quickState(window:BrowserWindow){const quick=quicks.get(window.webContents.id);if(!quick)throw new Error('Esta janela de ação rápida foi fechada.');return quick;}
 function pageList(range:string,count:number){
@@ -821,7 +813,7 @@ function registerIpc(){
    const out=await engine.onCopy(await store.materialize(id),async({doc:copy,call})=>call('sign_list',{doc:copy}));
    return signatureList(out.result).map(signature=>signatureSummary(signature,modified));
   },
-  compressPreview:async(view,id,options:CompressOptions)=>{own(view,id);const result=await compressDocument(id,options);return {original:result.original,size:result.bytes.length};},
+  compressPreview:async(view,id,options:CompressOptions)=>{own(view,id);const result=await compressDocument(id,options);return {original:result.original,size:result.bytes.length,reachedTarget:result.reachedTarget,appliedPpi:result.appliedPpi,appliedQuality:result.appliedQuality};},
   compressApply:async(view,id,options:CompressOptions,mode:'apply'|'save')=>{
    const doc=own(view,id),result=await compressDocument(id,options);
    if(mode==='apply'){try{await store.replaceDocument(id,result.bytes,doc.revision);}finally{notify();}return null;}
@@ -864,30 +856,38 @@ function registerIpc(){
    own(view,id);const result=await openDialog(view.window,{title:'Substituir pelas páginas de…',properties:['openFile'],filters:[{name:'Documentos e imagens',extensions:INPUT_EXTENSIONS.map(e=>e.slice(1))}]});if(result.canceled||!result.filePaths[0])return;
    try{const done=await store.replaceWith(id,pages,await readPdf(result.filePaths[0]),revision);action(view,`notice:${done.count} página${done.count>1?'s substituídas':' substituída'}${done.count<pages.length?` (o arquivo escolhido tem só ${done.available})`:''}.`);}finally{notify();}
   },
-  splitDocument:async(view,id,input:{every?:number;maxMb?:number}|number)=>{
+  splitDocument:async(view,id,input:{every?:number;maxMb?:number;compress?:CompressOptions}|number)=>{
    const doc=own(view,id),options=typeof input==='number'?{every:input}:input??{};
-   if(options.maxMb!==undefined&&!(Number.isFinite(options.maxMb)&&options.maxMb>0.05))throw new Error('Informe o tamanho máximo em MB.');
+   if(options.maxMb!==undefined&&!(Number.isFinite(options.maxMb)&&options.maxMb>=0.05))throw new Error('Informe o tamanho máximo em MB.');
    if(options.maxMb===undefined&&!(Number.isInteger(options.every)&&options.every!>=1))throw new Error('Informe a quantidade de páginas por parte.');
    const result=await openDialog(view.window,{title:'Pasta para os arquivos divididos',properties:['openDirectory','createDirectory']});if(result.canceled||!result.filePaths[0])return null;
-   const count=doc.model.pages.length,stem=basename(doc.name,extname(doc.name)),folder=result.filePaths[0];
-   const render=async(pages:number[])=>{const temp=store.extract(id,pages,'parte.pdf');try{return await store.materialize(temp);}finally{store.remove(temp);}};
+   const stem=basename(doc.name,extname(doc.name)),folder=result.filePaths[0];
+   let sourceId=id,tempSourceId:string|undefined;
    const write=async(part:number,bytes:Uint8Array)=>atomicWrite(await uniquePath(folder,`${stem} - parte ${part}.pdf`),bytes);
    try{
+    if(options.compress){
+     action(view,'progress:Comprimindo antes de dividir…');
+     const opt=await compressDocument(id,options.compress);
+     tempSourceId=await store.add(opt.bytes,doc.name);
+     sourceId=tempSourceId;
+    }
+    const count=store.get(sourceId).model.pages.length;
+    const render=async(pages:number[])=>{const temp=store.extract(sourceId,pages,'parte.pdf');try{return await store.materialize(temp);}finally{store.remove(temp);}};
     if(options.maxMb===undefined){
      const parts=Math.ceil(count/options.every!);
      for(let part=0;part<parts;part++){action(view,`progress:Gerando parte ${part+1} de ${parts}…`);await write(part+1,await render(Array.from({length:Math.min(options.every!,count-part*options.every!)},(_,i)=>part*options.every!+i)));}
      return folder;
     }
-    // By size: grow each part page by page while it stays under the limit (a single larger page still forms its own part).
-    const limit=options.maxMb*1024*1024;let part=1,start=0;
-    while(start<count){
-     action(view,`progress:Gerando parte ${part} (página ${start+1} de ${count})…`);
-     let end=start+1,best=await render([start]);
-     while(end<count){const next=await render(Array.from({length:end+1-start},(_,i)=>start+i));if(next.length>limit)break;best=next;end++;action(view,`progress:Gerando parte ${part} (página ${end} de ${count})…`);}
-     await write(part++,best);start=end;
-    }
+    const limit=Math.floor(options.maxMb*1024*1024);
+    const parts=await splitPagesBySize(
+     count,
+     limit,
+     (start,endExclusive)=>render(Array.from({length:endExclusive-start},(_,i)=>start+i)),
+     (part,covered)=>action(view,`progress:Gerando parte ${part} (página ${covered} de ${count})…`),
+    );
+    for(const [i,bytes] of parts.entries())await write(i+1,bytes);
     return folder;
-   }finally{action(view,'progress:');}
+   }finally{if(tempSourceId)store.remove(tempSourceId);action(view,'progress:');}
   },
   getSavedColors:()=>settings.savedColors(),setSavedColors:(_view,colors)=>settings.setSavedColors(colors),getDictionaryPreferences:()=>settings.dictionary(),
   lookupSynonyms:(_view,text,lang)=>{if(typeof text!=='string'||text.length>200||!['pt','en','es'].includes(lang))throw new Error('Selecione uma palavra ou expressão curta.');return dictionaries.synonyms(text,lang);},

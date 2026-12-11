@@ -1411,6 +1411,12 @@ export function Ribbon(props: Props) {
         </div>
         <div className="tool-group">
           <Big
+            icon={<Minimize2 size={18} />}
+            label={translateUi("Comprimir")}
+            disabled={none}
+            onClick={actions.compress}
+          />
+          <Big
             icon={<FileInput size={18} />}
             label={translateUi("Arquivos para PDF")}
             onClick={() => actions.quick("convert")}

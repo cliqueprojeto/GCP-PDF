@@ -189,18 +189,23 @@ export function NumberingDialog({ doc, selection, onClose, onApply }: { doc: Doc
   );
 }
 
-const LEVELS: { id: CompressLevel; title: string; detail: string }[] = [
-  { id: "lossless", title: "Sem perdas", detail: "Mesma qualidade; só reorganiza e compacta a estrutura" },
-  { id: "high", title: "Alta qualidade", detail: "Imagens até 200 dpi · JPEG 85%" },
-  { id: "medium", title: "Média", detail: "Imagens até 150 dpi · JPEG 60% · equilíbrio recomendado" },
-  { id: "low", title: "Baixa", detail: "Imagens até 110 dpi · JPEG 45% · para e-mail" },
-  { id: "extreme", title: "Extrema", detail: "Imagens até 72 dpi · JPEG 30% · menor arquivo possível" },
+const LEVELS: { id: Exclude<CompressLevel, "target">; title: string; detail: string }[] = [
+  { id: "lossless", title: "Sem perdas", detail: "Mesma qualidade; reorganiza e limpa a estrutura" },
+  { id: "high", title: "Alta qualidade", detail: "Imagens até 200 dpi · JPEG 82%" },
+  { id: "medium", title: "Média", detail: "Imagens até 144 dpi · JPEG 58% · equilíbrio recomendado" },
+  { id: "low", title: "Baixa", detail: "Imagens até 100 dpi · JPEG 40% · para e-mail e portais" },
+  { id: "extreme", title: "Extrema", detail: "Imagens até 72 dpi · JPEG 25% · menor arquivo possível" },
 ];
 const megabytes = (n: number) => `${(n / 1024 / 1024).toLocaleString("pt-BR", { maximumFractionDigits: n < 10 * 1024 * 1024 ? 2 : 1 })} MB`;
+type PreviewSize = { original: number; size: number; reachedTarget?: boolean; appliedPpi?: number; appliedQuality?: number };
 export function CompressDialog({ doc, onClose, onDone, onError }: { doc: DocumentInfo; onClose: () => void; onDone: (message: string) => void; onError: (error: unknown) => void }) {
-  const [level, setLevel] = useState<CompressLevel>("medium"), [extras, setExtras] = useState({ metadata: true, bookmarks: false, attachments: false, comments: false });
-  const [sizes, setSizes] = useState<Record<string, { original: number; size: number } | "busy">>({}), [busy, setBusy] = useState("");
-  const options = (id: CompressLevel): CompressOptions => ({ level: id, ...extras }), key = (id: CompressLevel) => `${id}:${JSON.stringify(extras)}`;
+  const [level, setLevel] = useState<CompressLevel>("medium");
+  const [targetMb, setTargetMb] = useState(5);
+  const [extras, setExtras] = useState({ metadata: true, bookmarks: false, attachments: false, comments: false });
+  const [sizes, setSizes] = useState<Record<string, PreviewSize | "busy">>({});
+  const [busy, setBusy] = useState("");
+  const options = (id: CompressLevel): CompressOptions => ({ level: id, ...(id === "target" ? { targetMb } : {}), ...extras });
+  const key = (id: CompressLevel) => `${id}:${id === "target" ? targetMb : ""}:${JSON.stringify(extras)}`;
   async function measure(id: CompressLevel) {
     setSizes((s) => ({ ...s, [key(id)]: "busy" }));
     try { const result = await window.gcp.compressPreview(doc.id, options(id)); setSizes((s) => ({ ...s, [key(id)]: result })); }
@@ -214,7 +219,16 @@ export function CompressDialog({ doc, onClose, onDone, onError }: { doc: Documen
       else if (path) { onDone("Cópia comprimida salva."); onClose(); }
     } catch (error) { onError(error); } finally { setBusy(""); }
   }
+  async function splitByTarget() {
+    setBusy(`Comprimindo e dividindo em partes de até ${targetMb} MB…`);
+    try {
+      const compress: CompressOptions = level === "target" ? { level: "medium", ...extras } : options(level);
+      const folder = await window.gcp.splitDocument(doc.id, { maxMb: targetMb, compress });
+      if (folder) { onDone(`Documento comprimido e dividido em partes de até ${targetMb} MB em ${folder}`); onClose(); }
+    } catch (error) { onError(error); } finally { setBusy(""); }
+  }
   const toggle = (name: keyof typeof extras, label: string) => <label className="check-row"><input type="checkbox" checked={extras[name]} onChange={(e) => setExtras((x) => ({ ...x, [name]: e.target.checked }))} /> {translateUi(label)}</label>;
+  const targetResult = sizes[key("target")];
   return (
     <Modal title={translateUi("Comprimir PDF")} description={doc.name} onClose={onClose} wide>
       <div className="compress">
@@ -232,14 +246,66 @@ export function CompressDialog({ doc, onClose, onDone, onError }: { doc: Documen
               </button>
             );
           })}
+
+          <div
+            role="button"
+            tabIndex={0}
+            className={`compress-level ${level === "target" ? "selected" : ""}`}
+            onClick={() => setLevel("target")}
+            onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") setLevel("target"); }}
+          >
+            <span className="compress-gauge g-medium" />
+            <span className="compress-text">
+              <strong>{translateUi("Alvo de tamanho (MB)")}</strong>
+              <small>{translateUi("Encontra automaticamente a maior qualidade que cabe no limite em MB")}</small>
+            </span>
+            <span className="compress-size" onClick={(e) => { e.stopPropagation(); setLevel("target"); if (targetResult !== "busy") void measure("target"); }}>
+              {targetResult === "busy" ? <LoaderCircle size={14} className="spin" /> : targetResult ? (
+                <>
+                  <b>{megabytes(targetResult.size)}</b>
+                  <em>{targetResult.reachedTarget ? `${translateUi("cabe em")} ${targetMb} MB` : translateUi("acima do alvo — divida em partes")}</em>
+                </>
+              ) : <u>{translateUi("Calcular alvo")}</u>}
+            </span>
+            {level === "target" && <Check size={15} className="compress-check" />}
+          </div>
         </div>
         <div className="compress-extras">
+          <div className="section-label">{translateUi("Tamanho alvo por arquivo (MB)")}</div>
+          <label className="field" style={{ margin: "6px 0 8px" }}>
+            <input
+              type="number"
+              min={0.1}
+              max={500}
+              step={0.5}
+              value={targetMb}
+              onFocus={() => setLevel("target")}
+              onChange={(e) => { setLevel("target"); setTargetMb(Math.max(0.1, Number(e.target.value) || 1)); }}
+              aria-label={translateUi("Tamanho alvo em MB")}
+            />
+          </label>
+          <div className="chip-row" style={{ marginBottom: 10 }}>
+            {[1, 2, 5, 10, 20].map((mb) => (
+              <button key={mb} type="button" className={`chip ${targetMb === mb && level === "target" ? "selected" : ""}`} onClick={() => { setLevel("target"); setTargetMb(mb); }}>
+                {mb} MB
+              </button>
+            ))}
+          </div>
+          {targetResult && targetResult !== "busy" && targetResult.reachedTarget === false && (
+            <p className="compress-note" style={{ color: "var(--danger, #bd2c39)", marginBottom: 8 }}>
+              {translateUi("Mesmo na compressão máxima, este documento ficou em")} {megabytes(targetResult.size)}. {translateUi("Use o botão abaixo para dividir em arquivos de até")} {targetMb} MB.
+            </p>
+          )}
+          <button type="button" className="button secondary" style={{ width: "100%", marginBottom: 14, justifyContent: "center" }} disabled={!!busy} onClick={() => void splitByTarget()}>
+            <Scissors size={14} /> {translateUi("Dividir PDF em arquivos de até")} {targetMb} MB…
+          </button>
+
           <div className="section-label">{translateUi("Remover também")}</div>
           {toggle("metadata", "Informações e metadados do documento")}
           {toggle("bookmarks", "Marcadores (índice lateral)")}
           {toggle("attachments", "Anexos de arquivos")}
           {toggle("comments", "Comentários e campos de formulário")}
-          <p className="compress-note">{translateUi("Sempre aplicado: fontes e imagens duplicadas unificadas, objetos sem uso removidos, miniaturas internas descartadas e estruturas compactadas.")}</p>
+          <p className="compress-note">{translateUi("Sempre aplicado: imagens otimizadas no DPI escolhido, fontes e imagens duplicadas unificadas, objetos sem uso e miniaturas removidos.")}</p>
         </div>
       </div>
       <div className="modal-footer">

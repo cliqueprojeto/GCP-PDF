@@ -160,7 +160,16 @@ export class Scanner {
     const path=join(folder,file),size=(await stat(path)).size;
     if(size>80*1024*1024)throw new Error('Página digitalizada excede 80 MB. Diminua a resolução.');
     const imageBytes=await readFile(path);scanImageSize(imageBytes);const image=await loadImage(imageBytes);
-    const pdf=await PDFDocument.create(),picture=await pdf.embedPng(imageBytes);
+    const pdf=await PDFDocument.create();
+    let picture;
+    if(o.color!=='bw'){
+     const fullCanvas=createCanvas(image.width,image.height);
+     fullCanvas.getContext('2d').drawImage(image,0,0);
+     const jpegBytes=fullCanvas.toBuffer('image/jpeg',88);
+     picture=jpegBytes.byteLength<imageBytes.byteLength?await pdf.embedJpg(jpegBytes):await pdf.embedPng(imageBytes);
+    }else{
+     picture=await pdf.embedPng(imageBytes);
+    }
     const [w,h]=PAPER_SIZES[o.paper].map(mm=>mm*72/25.4) as [number,number];
     const page=pdf.addPage([w,h]),scale=Math.min(w/picture.width,h/picture.height);
     page.drawImage(picture,{x:(w-picture.width*scale)/2,y:(h-picture.height*scale)/2,width:picture.width*scale,height:picture.height*scale});

@@ -88,8 +88,8 @@ export interface AiConfig {provider:'openai'|'gemini'|'compatible';model:string;
 export type ExportFormat='pdf'|'image-pdf'|'docx'|'xlsx'|'pptx'|'png'|'txt';
 export interface ExportOptions {format:ExportFormat;mode?:'editable'|'fidelity';dpi?:number}
 export interface AppPrompt {id:string;title:string;message:string;detail?:string;/** Names listed under the message, such as the documents not saved yet. */items?:string[];buttons:string[];defaultId:number;cancelId:number;/** Index of the destructive answer, drawn in red. */danger?:number;tone?:'question'|'danger'|'info'|'close'|'unsaved';/** Asks for a secret typed in the dialog (a document's password). */input?:'password'}
-export type CompressLevel='lossless'|'high'|'medium'|'low'|'extreme';
-export interface CompressOptions {level:CompressLevel;metadata:boolean;bookmarks:boolean;attachments:boolean;comments:boolean}
+export type CompressLevel='lossless'|'high'|'medium'|'low'|'extreme'|'target';
+export interface CompressOptions {level:CompressLevel;targetMb?:number;metadata:boolean;bookmarks:boolean;attachments:boolean;comments:boolean}
 export type FieldType='text'|'date'|'checkbox'|'radio'|'combo'|'list'|'button'|'image'|'signature';
 export interface Certificate {id:string;name:string;issuer:string;validTo:string;icp:boolean;kind:string}
 export interface ProtectOptions {openPassword?:string;permissionsPassword?:string;printing:'none'|'low'|'high';changes:'none'|'pages'|'fill-sign'|'comment-fill-sign'|'any-except-extract';copy:boolean;encryption:'aes-256'|'aes-128'|'rc4-128'}
@@ -180,14 +180,14 @@ export interface GcpBridge {
  chooseCertificate():Promise<Certificate|null>;
  signDocument(id:string,options:SignOptions):Promise<string|null>;
  checkSignatures(id:string):Promise<{name:string;status:string;signer:string;date:string;explanation:string}[]>;
- compressPreview(id:string,options:CompressOptions):Promise<{original:number;size:number}>;
+ compressPreview(id:string,options:CompressOptions):Promise<{original:number;size:number;reachedTarget?:boolean;appliedPpi?:number;appliedQuality?:number}>;
  compressApply(id:string,options:CompressOptions,mode:'apply'|'save'):Promise<string|null>;
  extractPages(id:string,pages:number[],mode:'tab'|'file'|'files'):Promise<string|null>;
  insertFromFile(id:string,index:number,revision:number):Promise<void>;
  insertPaths(id:string,index:number,paths:string[],revision:number):Promise<void>;
  pathsForFiles(files:File[]):string[];
  replacePages(id:string,pages:number[],revision:number):Promise<void>;
- splitDocument(id:string,input:{every?:number;maxMb?:number}):Promise<string|null>;
+ splitDocument(id:string,input:{every?:number;maxMb?:number;compress?:CompressOptions}):Promise<string|null>;
  analyzeEpub(id:string):Promise<EpubAnalysis>;
  epubPagePreview(id:string,page:number):Promise<string>;
  exportEpub(id:string,options:EpubOptions):Promise<string|null>;

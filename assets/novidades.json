@@ -4,7 +4,10 @@
     "data": "2026-12-11",
     "itens": [
       "Windows (WIA): corrigido o erro \"Parâmetro incorreto\" ao digitalizar no alimentador automático (ADF) de scanners Brother (como o ADS-1000W) e outros modelos WIA 2.0, mantendo a digitalização contínua em lote e frente e verso (duplex) funcionando normalmente.",
-      "Windows (WIA): corrigida a acentuação nas mensagens do driver PowerShell (UTF-8 com BOM), garantindo também a seleção correta dos papéis Ofício e Padrão do driver."
+      "Windows (WIA): corrigida a acentuação nas mensagens do driver PowerShell (UTF-8 com BOM), garantindo também a seleção correta dos papéis Ofício e Padrão do driver.",
+      "Compactação de PDF mais eficiente: ajuste fino de resolução (DPI) e limpeza estrutural completa (imagens alternativas, dados privados e configurações de impressão), além de páginas digitalizadas em cores/cinza já salvas com compressão inteligente sem perda visual.",
+      "Novo modo \"Alvo de tamanho (MB)\" em Comprimir PDF: informe o limite desejado (como 2 MB, 5 MB ou 10 MB) para encontrar automaticamente a maior qualidade que cabe no limite, com atalho direto para comprimir e dividir em partes quando o arquivo for grande demais.",
+      "Botão Comprimir também acessível na aba Converter antes de OCR, mantendo-o em Organizar."
     ]
   },
   {

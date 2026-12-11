@@ -38,7 +38,7 @@ Os arquivos ficam **sempre no seu computador**: sem conta, sem envio para servid
 
 | Versão | Destaques |
 |---|---|
-| **0.17.1** | **Windows (WIA) validado em scanner Brother ADS-1000W**: corrigido o erro "Parâmetro incorreto" no alimentador automático (ADF), com lote contínuo, duplex e acentuação UTF-8 corrigidos |
+| **0.17.1** | **Windows (WIA) validado em scanner Brother ADS-1000W** (ADF, lote contínuo, duplex e UTF-8 corrigidos); **compactação de PDF aprimorada** com novo modo **Alvo de tamanho (MB)**, compressão inteligente na digitalização e atalho direto para comprimir e dividir por tamanho |
 | **0.17.0** | **Digitalização renovada**: correção definitiva no Windows (WIA) para Brother ADS-1000W e scanners WIA 2.0; interface redesenhada sem elementos estourados; **lote contínuo (ADF)** e **duplex** no Windows, Linux e macOS (USB e Wi-Fi); **intercalação frente/verso** para duplex manual; **diagnóstico inteligente e assistente de drivers** para scanners e impressoras |
 | **0.16.0** | **Links clicáveis** nos documentos; **backup e sincronização com o Google Drive** das assinaturas e configurações; **formulários** com data no formato do idioma, ferramentas de CPF, CNPJ, CEP, telefone, moeda e formato personalizado com máscara ao digitar; **campo de assinatura** que assina com imagem ou certificado; **atualizações instaladas pelo próprio programa** no Linux, macOS e Android |
 | **0.15.0** | Prévia de impressão por folha, controle de papel, margens e escala, contraste revisado nos seis temas e melhor reconhecimento dos modos de cor do scanner no Linux |

@@ -1,5 +1,11 @@
 # Histórico de versões do GCP-PDF
 
+## 0.17.2 — 11/12/2026
+
+- Linux: chaves de API de IA e a conexão de backup/sincronização com o Google Drive agora salvam automaticamente sem exigir KWallet, Chaveiro do GNOME ou senha de cofre do sistema, funcionando em qualquer distribuição Linux.
+- Armazenamento local automático protegido (AES-256-GCM com permissão restrita ao usuário) no Linux e como alternativa automática quando o cofre do sistema não estiver disponível, mantendo compatibilidade com credenciais já salvas.
+
+
 ## 0.17.1 — 11/12/2026
 
 - Windows (WIA): corrigido o erro "Parâmetro incorreto" ao digitalizar no alimentador automático (ADF) de scanners Brother (como o ADS-1000W) e outros modelos WIA 2.0, mantendo a digitalização contínua em lote e frente e verso (duplex) funcionando normalmente.

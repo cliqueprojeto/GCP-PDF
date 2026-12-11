@@ -1,5 +1,13 @@
 [
   {
+    "versao": "0.17.2",
+    "data": "2026-12-11",
+    "itens": [
+      "Linux: chaves de API de IA e a conexão de backup/sincronização com o Google Drive agora salvam automaticamente sem exigir KWallet, Chaveiro do GNOME ou senha de cofre do sistema, funcionando em qualquer distribuição Linux.",
+      "Armazenamento local automático protegido (AES-256-GCM com permissão restrita ao usuário) no Linux e como alternativa automática quando o cofre do sistema não estiver disponível, mantendo compatibilidade com credenciais já salvas."
+    ]
+  },
+  {
     "versao": "0.17.1",
     "data": "2026-12-11",
     "itens": [

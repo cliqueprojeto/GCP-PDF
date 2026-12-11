@@ -5,7 +5,7 @@ on:
       release_tag:
         description: Release existente que receberá os APKs (ex. v0.16.0)
         required: true
-        default: v0.17.1
+        default: v0.17.2
       ref:
         description: Código usado no build (vazio = o da etiqueta). Use main para incluir correções só do Android.
         required: false

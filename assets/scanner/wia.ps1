@@ -1,4 +1,4 @@
-param([string]$Action, [string]$DeviceId, [string]$Folder, [string]$Options)
+﻿param([string]$Action, [string]$DeviceId, [string]$Folder, [string]$Options)
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 
@@ -35,7 +35,6 @@ function Set-WiaPropertySafe($Properties, [int]$Id, $Value, [switch]$ClampNumeri
     try {
       $subType = [int]$prop.SubType
       if ($subType -eq 1) {
-        # RangeSubType
         $minVal = [int]$prop.SubTypeMin
         $maxVal = [int]$prop.SubTypeMax
         $step   = [int]$prop.SubTypeStep
@@ -48,7 +47,6 @@ function Set-WiaPropertySafe($Properties, [int]$Id, $Value, [switch]$ClampNumeri
         }
         $target = $num
       } elseif ($subType -eq 2) {
-        # ListSubType: pick closest supported value
         $best = $null
         $bestDiff = [double]::PositiveInfinity
         foreach ($candidate in $prop.SubTypeValues) {
@@ -91,7 +89,8 @@ function Test-WiaCanceled($ErrorRecord) {
 }
 
 function Save-WiaImageAsPng($WiaImage, [string]$OutPath, [string]$WorkFolder) {
-  # Avoid WIA.ImageProcess Convert filter, which throws System.InvalidCastException in PowerShell 5.1 on many WIA 2.0 drivers (e.g. Brother ADS-1000W).
+  # Convert WIA output using .NET System.Drawing instead of WIA.ImageProcess Convert filter,
+  # avoiding System.InvalidCastException in PowerShell 5.1 on WIA 2.0 drivers (e.g. Brother ADS-1000W).
   try {
     [byte[]]$bytes = $WiaImage.FileData.BinaryData
     if ($bytes -and $bytes.Length -ge 8 -and
@@ -114,7 +113,7 @@ function Save-WiaImageAsPng($WiaImage, [string]$OutPath, [string]$WorkFolder) {
     }
   } catch {}
 
-  # Fallback: let WIA write its native format to a temp file and convert via System.Drawing.
+  # Fallback: save WIA native format to a temporary file and convert via System.Drawing.
   $tmp = Join-Path $WorkFolder ('raw-' + [guid]::NewGuid().ToString('N') + '.tmp')
   try {
     $WiaImage.SaveFile($tmp)
@@ -129,31 +128,35 @@ function Save-WiaImageAsPng($WiaImage, [string]$OutPath, [string]$WorkFolder) {
   }
 }
 
+function Get-TransferFormats($Item) {
+  $formats = [System.Collections.Generic.List[string]]::new()
+  $formats.Add($WIA_FORMAT_PNG)
+  $formats.Add($WIA_FORMAT_BMP)
+  try {
+    foreach ($fmt in $Item.Formats) {
+      $s = [string]$fmt
+      if ($s -and -not $formats.Contains($s)) { $formats.Add($s) }
+    }
+  } catch {}
+  return $formats
+}
+
 function Invoke-WiaTransfer($Item, $Dialog, [bool]$UseNativeUi) {
-  if ($UseNativeUi) {
-    try { return $Dialog.ShowTransfer($Item, $WIA_FORMAT_PNG, $false) }
-    catch {
-      if ((Test-WiaPaperEmpty $_) -or (Test-WiaCanceled $_)) { return $null }
-      try { return $Dialog.ShowTransfer($Item, $WIA_FORMAT_BMP, $false) }
-      catch {
-        if ((Test-WiaPaperEmpty $_) -or (Test-WiaCanceled $_)) { return $null }
-        return $Dialog.ShowTransfer($Item)
+  $formats = Get-TransferFormats $Item
+  $firstError = $null
+  foreach ($fmt in $formats) {
+    try {
+      if ($UseNativeUi) {
+        return $Dialog.ShowTransfer($Item, $fmt, $false)
       }
+      return $Item.Transfer($fmt)
+    } catch {
+      if ((Test-WiaPaperEmpty $_) -or (Test-WiaCanceled $_)) { return $null }
+      if ($null -eq $firstError) { $firstError = $_ }
     }
   }
-  try { return $Item.Transfer($WIA_FORMAT_PNG) }
-  catch {
-    if ((Test-WiaPaperEmpty $_) -or (Test-WiaCanceled $_)) { return $null }
-    try { return $Item.Transfer($WIA_FORMAT_BMP) }
-    catch {
-      if ((Test-WiaPaperEmpty $_) -or (Test-WiaCanceled $_)) { return $null }
-      try { return $Item.Transfer() }
-      catch {
-        if ((Test-WiaPaperEmpty $_) -or (Test-WiaCanceled $_)) { return $null }
-        throw
-      }
-    }
-  }
+  if ($null -ne $firstError) { throw $firstError }
+  return $null
 }
 
 function Select-WiaItem($Device, [string]$Source) {
@@ -170,6 +173,37 @@ function Select-WiaItem($Device, [string]$Source) {
   }
   if ($preferred) { return $preferred }
   return $Device.Items.Item(1)
+}
+
+function Configure-WiaItem($Item, $OptionsObj) {
+  $null = Set-WiaPropertySafe $Item.Properties 6147 ([int]$OptionsObj.dpi) -ClampNumeric # Horizontal Resolution
+  $null = Set-WiaPropertySafe $Item.Properties 6148 ([int]$OptionsObj.dpi) -ClampNumeric # Vertical Resolution
+  $intent = switch ($OptionsObj.color) { 'color' { 1 } 'gray' { 2 } 'bw' { 4 } default { 1 } }
+  if (-not (Set-WiaPropertySafe $Item.Properties 6146 $intent)) {
+    $dataType = switch ($OptionsObj.color) { 'color' { 3 } 'gray' { 2 } 'bw' { 0 } default { 3 } }
+    $null = Set-WiaPropertySafe $Item.Properties 4103 $dataType
+  }
+  $paper = switch ($OptionsObj.paper) {
+    'A3'     { @(297, 420) }
+    'A5'     { @(148, 210) }
+    'Carta'  { @(215.9, 279.4) }
+    'Ofício' { @(215.9, 355.6) }
+    default  { @(210, 297) }
+  }
+  $actualDpiX = [int]$OptionsObj.dpi
+  $actualDpiY = [int]$OptionsObj.dpi
+  $dpiPropX = Get-WiaProperty $Item.Properties 6147
+  $dpiPropY = Get-WiaProperty $Item.Properties 6148
+  if ($dpiPropX) { try { $actualDpiX = [int]$dpiPropX.Value } catch {} }
+  if ($dpiPropY) { try { $actualDpiY = [int]$dpiPropY.Value } catch {} }
+
+  $xPos = Get-WiaProperty $Item.Properties 6149
+  if ($xPos) { try { if ([int]$xPos.Value -ne 0) { $null = Set-WiaPropertySafe $Item.Properties 6149 0 -ClampNumeric } } catch {} }
+  $yPos = Get-WiaProperty $Item.Properties 6150
+  if ($yPos) { try { if ([int]$yPos.Value -ne 0) { $null = Set-WiaPropertySafe $Item.Properties 6150 0 -ClampNumeric } } catch {} }
+
+  $null = Set-WiaPropertySafe $Item.Properties 6151 ([int][Math]::Round($paper[0] / 25.4 * $actualDpiX)) -ClampNumeric
+  $null = Set-WiaPropertySafe $Item.Properties 6152 ([int][Math]::Round($paper[1] / 25.4 * $actualDpiY)) -ClampNumeric
 }
 
 $manager = New-Object -ComObject WIA.DeviceManager
@@ -204,7 +238,6 @@ $device = $info.Connect()
 $capability = Get-WiaProperty $device.Properties 3086 # WIA_DPS_DOCUMENT_HANDLING_CAPABILITIES
 $flags = if ($capability) { [int]$capability.Value } else { 0 }
 
-# Also inspect WIA 2.0 item categories in case capability flags omit feeder/flatbed.
 $hasFlatbedItem = $false
 $hasFeederItem = $false
 foreach ($candidate in $device.Items) {
@@ -260,50 +293,19 @@ $handling = switch ($o.source) {
 if ($null -ne $handling) {
   $null = Set-WiaPropertySafe $device.Properties 3088 $handling
 }
+# Note: WIA Automation (wiaaut.dll) transfers 1 image per Item.Transfer() call.
+# Setting WIA_DPS_PAGES (3096) to 0 causes E_INVALIDARG on Brother ADS-1000W and other WIA 2.0 drivers.
+# Instead, keep WIA_DPS_PAGES = 1 and loop Transfer() until WIA_ERROR_PAPER_EMPTY for continuous batch scanning.
 if ($isFeeder) {
-  # WIA_DPS_PAGES (3096): 0 = all pages in feeder, 1 = single sheet (2 sides if duplex).
-  $targetPages = if ($batch) { 0 } else { 1 }
-  $null = Set-WiaPropertySafe $device.Properties 3096 $targetPages -ClampNumeric
+  $null = Set-WiaPropertySafe $device.Properties 3096 1 -ClampNumeric
 }
 
-$item = Select-WiaItem $device $o.source
 $maxPages = if ($isFeeder -and $batch) { 100 } elseif ($isDuplex) { 2 } else { 1 }
-
-if (!$o.nativeUi) {
-  $null = Set-WiaPropertySafe $item.Properties 6147 ([int]$o.dpi) -ClampNumeric # Horizontal Resolution
-  $null = Set-WiaPropertySafe $item.Properties 6148 ([int]$o.dpi) -ClampNumeric # Vertical Resolution
-  $intent = switch ($o.color) { 'color' { 1 } 'gray' { 2 } 'bw' { 4 } default { 1 } }
-  if (-not (Set-WiaPropertySafe $item.Properties 6146 $intent)) {
-    $dataType = switch ($o.color) { 'color' { 3 } 'gray' { 2 } 'bw' { 0 } default { 3 } }
-    $null = Set-WiaPropertySafe $item.Properties 4103 $dataType
-  }
-  $paper = switch ($o.paper) {
-    'A3'     { @(297, 420) }
-    'A5'     { @(148, 210) }
-    'Carta'  { @(215.9, 279.4) }
-    'Ofício' { @(215.9, 355.6) }
-    default  { @(210, 297) }
-  }
-  $actualDpiX = $o.dpi
-  $actualDpiY = $o.dpi
-  $dpiPropX = Get-WiaProperty $item.Properties 6147
-  $dpiPropY = Get-WiaProperty $item.Properties 6148
-  if ($dpiPropX) { try { $actualDpiX = [int]$dpiPropX.Value } catch {} }
-  if ($dpiPropY) { try { $actualDpiY = [int]$dpiPropY.Value } catch {} }
-
-  $null = Set-WiaPropertySafe $item.Properties 6149 0 -ClampNumeric # Horizontal Start Position
-  $null = Set-WiaPropertySafe $item.Properties 6150 0 -ClampNumeric # Vertical Start Position
-  $null = Set-WiaPropertySafe $item.Properties 6151 ([int][Math]::Round($paper[0] / 25.4 * $actualDpiX)) -ClampNumeric # Horizontal Extent
-  $null = Set-WiaPropertySafe $item.Properties 6152 ([int][Math]::Round($paper[1] / 25.4 * $actualDpiY)) -ClampNumeric # Vertical Extent
-} else {
-  try { $null = $dialog.ShowItemProperties($item, $false) } catch {}
-}
-
 $captured = 0
+
 for ($n = 1; $n -le $maxPages; $n++) {
   if ($n -gt 1 -and $isFeeder) {
-    # Check WIA_DPS_DOCUMENT_HANDLING_STATUS (3087) if available; keep going for back side of duplex.
-    $statusProp = Get-WiaProperty $device.Properties 3087
+    $statusProp = Get-WiaProperty $device.Properties 3087 # WIA_DPS_DOCUMENT_HANDLING_STATUS
     if ($statusProp) {
       try {
         $statusVal = [int]$statusProp.Value
@@ -311,6 +313,13 @@ for ($n = 1; $n -le $maxPages; $n++) {
         if (-not $feedReady -and (-not $isDuplex -or ($captured % 2 -eq 0))) { break }
       } catch {}
     }
+  }
+
+  $item = Select-WiaItem $device $o.source
+  if (!$o.nativeUi) {
+    Configure-WiaItem $item $o
+  } elseif ($n -eq 1) {
+    try { $null = $dialog.ShowItemProperties($item, $false) } catch {}
   }
 
   $image = Invoke-WiaTransfer $item $dialog ([bool]$o.nativeUi)

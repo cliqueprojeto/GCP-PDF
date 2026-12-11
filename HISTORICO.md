@@ -1,5 +1,11 @@
 # Histórico de versões do GCP-PDF
 
+## 0.17.1 — 11/12/2026
+
+- Windows (WIA): corrigido o erro "Parâmetro incorreto" ao digitalizar no alimentador automático (ADF) de scanners Brother (como o ADS-1000W) e outros modelos WIA 2.0, mantendo a digitalização contínua em lote e frente e verso (duplex) funcionando normalmente.
+- Windows (WIA): corrigida a acentuação nas mensagens do driver PowerShell (UTF-8 com BOM), garantindo também a seleção correta dos papéis Ofício e Padrão do driver.
+
+
 ## 0.17.0 — 10/12/2026
 
 - Correção definitiva na digitalização pelo Windows (WIA) com scanners Brother (como o ADS-1000W) e outros modelos WIA 2.0: eliminada a falha de conversão de formato (InvalidCastException), com ajuste seguro de resolução e área de papel.

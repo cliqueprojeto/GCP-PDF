@@ -7,7 +7,7 @@ import {createHash} from 'node:crypto';
 import {zipSync, strToU8} from 'fflate';
 
 const [app, fixtures, output, device] = process.argv.slice(2).map((v, n) => n < 3 ? resolve(v) : v), quick = process.argv.includes('--quick');
-const ID = 'br.com.gestaoculturalpro.pdf', simctl = (...args) => execFileSync('xcrun', ['simctl', ...args], {encoding: 'utf8', maxBuffer: 1 << 28, env: {...process.env, ...extra}});
+const ID = 'br.com.gestaoculturalpro.pdf', simctl = (...args) => execFileSync('xcrun', ['simctl', ...args], {encoding: 'utf8', maxBuffer: 1 << 28, timeout: 300000, env: {...process.env, ...extra}});
 let extra = {}, failed = false;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 mkdirSync(output, {recursive: true});
@@ -25,7 +25,7 @@ const found = all.find(d => d.name.includes(old ? 'GCP antigo' : device));
 if (!found) throw new Error(`Sem simulador ${device}: ${all.map(d => d.name).join(', ')}`);
 console.log(`${found.name} · ${found.runtime.split('.').pop()}`);
 if (found.state !== 'Booted') simctl('boot', found.udid);
-execFileSync('xcrun', ['simctl', 'bootstatus', found.udid, '-b'], {stdio: 'ignore'});
+execFileSync('xcrun', ['simctl', 'bootstatus', found.udid, '-b'], {stdio: 'ignore', timeout: 600000});
 simctl('install', found.udid, app);
 spawnSync('xcrun', ['simctl', 'status_bar', found.udid, 'override', '--time', '9:41', '--batteryState', 'charged', '--batteryLevel', '100']);
 const data = simctl('get_app_container', found.udid, ID, 'data').trim(), documents = join(data, 'Documents'), saida = join(documents, 'saida');
@@ -69,7 +69,7 @@ for (const [version, broken] of [['90.0.0', false], ['91.0.0', true]]) {
   const zip = join(documents, 'teste', `${version}.zip`);
   writeFileSync(zip, zipSync(next, {level: 1}));
   // The page goes away when the update applies: what counts is the content in place, however slow the machine is.
-  const applied = () => readdirSync(join(data, 'Library'), {recursive: true}).some(f => String(f).endsWith(join('conteudo', version, 'conteudo.json')));
+  const applied = () => existsSync(join(data, 'Library/Application Support/conteudo', version, 'conteudo.json'));
   const started = Date.now(), answer = await launch(`const old = window.__gcpNative.receive, said = new Promise(done => { window.__gcpNative.receive = text => { const m = JSON.parse(text); if (m.id === 990001) done(text); else old(text); }; });
     webkit.messageHandlers.gcp.postMessage({id: 990001, method: 'apply-content', payload: JSON.stringify({path: '/gcp/files/teste/${version}.zip', version: '${version}'})});
     return JSON.stringify({resposta: await Promise.race([said, new Promise(r => setTimeout(() => r('nenhuma'), 150000))])});`, 160, applied);
@@ -82,5 +82,5 @@ for (const [version, broken] of [['90.0.0', false], ['91.0.0', true]]) {
 }
 const crash = join(process.env.HOME, 'Library/Logs/DiagnosticReports');
 if (existsSync(crash)) for (const name of readdirSync(crash).filter(n => n.startsWith('GCP-PDF'))) { copyFileSync(join(crash, name), join(output, basename(name))); line('fechamento inesperado', false, name); }
-spawnSync('xcrun', ['simctl', 'shutdown', found.udid]);
+spawnSync('xcrun', ['simctl', 'shutdown', found.udid], {timeout: 60000});
 process.exit(failed ? 1 : 0);

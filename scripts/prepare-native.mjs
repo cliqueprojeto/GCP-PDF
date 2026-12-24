@@ -3,6 +3,7 @@ import {execFileSync} from 'node:child_process';
 import {chmod,copyFile,cp,mkdir,mkdtemp,readdir,rm,writeFile} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
+import {download} from './download.mjs';
 
 // Same upstream version as the Windows binary shipped in 0.3.7. Hashes are
 // pinned from the upstream release assets, never learned from the download.
@@ -18,7 +19,7 @@ if(process.platform==='win32'){
   if(!target)throw new Error(`Motor não configurado para ${process.platform}-${process.arch}`);
   const root=await mkdtemp(join(tmpdir(),'gcp-native-'));
   try{
-    const response=await fetch(`https://github.com/storytold/pdfcraft/releases/download/v0.15.0/${target.name}`,{signal:AbortSignal.timeout(180_000)});
+    const response=await download(`https://github.com/storytold/pdfcraft/releases/download/v0.15.0/${target.name}`,{timeout:180_000});
     if(!response.ok)throw new Error(`Download do motor: HTTP ${response.status}`);
     const bytes=Buffer.from(await response.arrayBuffer());
     if(createHash('sha256').update(bytes).digest('hex')!==target.sha256)throw new Error('SHA-256 do motor não confere.');

@@ -1,0 +1,70 @@
+// Installs the app in a simulator and runs tests/ios/pagina.js in it.
+//   node tests/ios/run.mjs <app> <fixtures> <output> <device name part> [--quick]
+import {execFileSync, spawnSync} from 'node:child_process';
+import {copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync} from 'node:fs';
+import {basename, join, resolve} from 'node:path';
+import {createHash} from 'node:crypto';
+import {zipSync, strToU8} from 'fflate';
+
+const [app, fixtures, output, device] = process.argv.slice(2).map((v, n) => n < 3 ? resolve(v) : v), quick = process.argv.includes('--quick');
+const ID = 'br.com.gestaoculturalpro.pdf', simctl = (...args) => execFileSync('xcrun', ['simctl', ...args], {encoding: 'utf8', maxBuffer: 1 << 28, env: {...process.env, ...extra}});
+let extra = {}, failed = false;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+mkdirSync(output, {recursive: true});
+const list = JSON.parse(simctl('list', 'devices', 'available', '-j')).devices;
+const all = Object.entries(list).filter(([runtime]) => runtime.includes('iOS')).sort(([a], [b]) => b.localeCompare(a, undefined, {numeric: true})).flatMap(([runtime, devices]) => devices.map(d => ({...d, runtime})));
+const found = all.find(d => d.name.includes(device));
+if (!found) throw new Error(`Sem simulador ${device}: ${all.map(d => d.name).join(', ')}`);
+console.log(`${found.name} · ${found.runtime.split('.').pop()}`);
+if (found.state !== 'Booted') simctl('boot', found.udid);
+execFileSync('xcrun', ['simctl', 'bootstatus', found.udid, '-b'], {stdio: 'ignore'});
+simctl('install', found.udid, app);
+spawnSync('xcrun', ['simctl', 'status_bar', found.udid, 'override', '--time', '9:41', '--batteryState', 'charged', '--batteryLevel', '100']);
+const data = simctl('get_app_container', found.udid, ID, 'data').trim(), documents = join(data, 'Documents'), saida = join(documents, 'saida');
+mkdirSync(join(documents, 'teste'), {recursive: true});
+cpSync(fixtures, join(documents, 'teste'), {recursive: true});
+const outside = join(output, 'documento-externo.pdf');
+copyFileSync(join(fixtures, 'relatorio-cultural.pdf'), outside);
+const before = createHash('sha256').update(readFileSync(outside)).digest('hex');
+
+async function launch(source, seconds, env = {}) {
+  const script = join(output, 'roteiro.js'), result = join(output, 'resultado.json');
+  writeFileSync(script, source); rmSync(result, {force: true});
+  extra = Object.fromEntries(Object.entries({GCP_TEST: script, GCP_TEST_RESULT: result, ...env}).map(([k, v]) => ['SIMCTL_CHILD_' + k, v]));
+  simctl('launch', '--terminate-running-process', found.udid, ID); extra = {};
+  for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(250)) {
+    if (existsSync(saida)) for (const mark of readdirSync(saida).filter(n => n.startsWith('foto-'))) { try { simctl('io', found.udid, 'screenshot', join(output, mark.slice(5) + '.png')); } catch (e) { console.log(String(e)); } rmSync(join(saida, mark), {force: true}); }
+    if (existsSync(result)) { await sleep(100); return JSON.parse(readFileSync(result, 'utf8')); }
+  }
+  return {fatal: 'o roteiro não terminou', andamento: existsSync(join(saida, 'andamento.json')) ? readFileSync(join(saida, 'andamento.json'), 'utf8') : '(nada)'};
+}
+const line = (name, ok, detail = '') => { if (!ok) failed = true; console.log(`${ok ? '✔' : '✖'} ${name}${detail ? ' — ' + String(detail).slice(0, 700) : ''}`); };
+
+const page = `const GCP_MODE=${JSON.stringify(quick ? 'rapido' : 'completo')},GCP_EXTERNAL=externo;\n${readFileSync('tests/ios/pagina.js', 'utf8')}`;
+const report = await launch(page, quick ? 420 : 900, {GCP_TEST_OPEN: outside});
+for (const r of report.results ?? JSON.parse(report.andamento?.startsWith('{') ? report.andamento : '{"results":[]}').results) line(`${r.name} (${(r.ms / 1000).toFixed(1)} s)`, r.ok, r.detail);
+if (report.fatal) line('roteiro', false, report.fatal);
+for (const error of new Set(report.errors ?? [])) line('erro na página', false, error);
+line('arquivo externo gravado no lugar', createHash('sha256').update(readFileSync(outside)).digest('hex') !== before, `${statSync(outside).size} bytes`);
+if (existsSync(saida)) cpSync(saida, join(output, 'saida'), {recursive: true});
+
+// An update of the content, applied by the app itself; then a broken one, which must be undone by itself.
+const files = {}, content = join(app, 'content'), walk = (folder, prefix) => { for (const e of readdirSync(folder, {withFileTypes: true})) e.isDirectory() ? walk(join(folder, e.name), prefix + e.name + '/') : files[prefix + e.name] = new Uint8Array(readFileSync(join(folder, e.name))); };
+walk(content, '');
+const info = JSON.parse(Buffer.from(files['conteudo.json']).toString());
+for (const [version, broken] of [['90.0.0', false], ['91.0.0', true]]) {
+  const next = {...files, 'conteudo.json': strToU8(JSON.stringify({...info, version}))};
+  if (broken) next['www/index.html'] = strToU8('<!doctype html><p>quebrado</p>');
+  const zip = join(documents, 'teste', `${version}.zip`);
+  writeFileSync(zip, zipSync(next, {level: 1}));
+  // The page goes away when the update applies: only what the next start says matters.
+  await launch(`webkit.messageHandlers.gcp.postMessage({id: 990001, method: 'apply-content', payload: JSON.stringify({path: '/gcp/files/teste/${version}.zip', version: '${version}'})}); await new Promise(r => setTimeout(r, 15000)); return '{}';`, 14);
+  if (broken) for (let n = 0; n < 3; n++) await launch('return "{}"', 7);
+  const now = await launch(`return JSON.stringify({version: JSON.parse(prompt('gcp:info', '[]')).v.version, root: !!document.querySelector('#root > *'), documentos: document.body.innerText.slice(0, 80)})`, 30);
+  line(broken ? 'atualização com defeito desfeita sozinha' : 'atualização aplicada pelo próprio aplicativo', now.root && now.version === (broken ? info.version : version), JSON.stringify(now));
+  rmSync(zip, {force: true});
+}
+const crash = join(process.env.HOME, 'Library/Logs/DiagnosticReports');
+if (existsSync(crash)) for (const name of readdirSync(crash).filter(n => n.startsWith('GCP-PDF'))) { copyFileSync(join(crash, name), join(output, basename(name))); line('fechamento inesperado', false, name); }
+spawnSync('xcrun', ['simctl', 'shutdown', found.udid]);
+process.exit(failed ? 1 : 0);

@@ -64,7 +64,7 @@ class Sha256 {
 
 class Hash {
   private engine = new Sha256();
-  constructor(algorithm: string) { if (algorithm.toLowerCase().replace('-', '') !== 'sha256') throw new Error(`Resumo ${algorithm} indisponível no Android.`); }
+  constructor(algorithm: string) { if (algorithm.toLowerCase().replace('-', '') !== 'sha256') throw new Error(`Resumo ${algorithm} indisponível neste aparelho.`); }
   update(data: string | Uint8Array, encoding?: BufferEncoding) {
     this.engine.update(typeof data === 'string' ? Buffer.from(data, encoding ?? 'utf8') : data);
     return this;

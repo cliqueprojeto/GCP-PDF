@@ -4,6 +4,7 @@ import type {Theme} from '../shared/themes';
 import {t as translateUi} from "./i18n";
 import React, { useEffect, useRef, useState } from "react";
 import { UpdateSettings } from "./Updates";
+import { PermissionSettings } from "./Permissions";
 import { BackupSettings } from "./Backup";
 import { CloudUpload } from "lucide-react";
 import {
@@ -538,6 +539,7 @@ export function SettingsDialog({
         <>
           <LanguageOptions />
           <DictionaryOptions />
+          <PermissionSettings />
             <UpdateSettings onFound={(info) => { onUpdateFound?.(info); }} />
           <section className="form-section">
             <h3>{translateUi("Aparência")}</h3>

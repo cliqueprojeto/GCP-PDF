@@ -1,0 +1,14 @@
+# Copied into the PdfCraft workspace by scripts/build-ios-engine.sh (its versions, patches and lock file apply).
+[package]
+name = "gcp-engine"
+description = "PdfCraft tools inside the GCP-PDF app for iPhone and iPad (C interface)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+pdfcraft-automation = { workspace = true, features = ["mcp"] }
+serde_json = { workspace = true }

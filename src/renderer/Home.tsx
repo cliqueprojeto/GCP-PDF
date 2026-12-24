@@ -143,8 +143,12 @@ export function useRecentFiles(documents: DocumentInfo[], activeId?: string) {
   }, []);
   return { items, remove, clear };
 }
-/** Android documents are reached through the system's providers: name the place as the Files app does. */
-function androidPlace(path: string): string | null {
+/** Documents on phones and tablets are reached through the system's providers: name the place as the Files app
+ * does. iPhone and iPad paths already carry it (ios/App/FileStore.swift). */
+function mobilePlace(path: string): string | null {
+  const apple = /^\/(?:saf|safdir)\/ios-[0-9a-f]+~([^/]*)/.exec(path);
+  if (apple) return decodeURIComponent(apple[1]!) || translateUi("Neste aparelho");
+  if (path.startsWith("/gcp/")) return translateUi("Neste aparelho");
   const saf = /^\/saf(?:dir)?\/([^/]+)/.exec(path);
   if (!saf) return /^\/data\/(user\/\d+|data)\//.test(path) ? translateUi("Neste aparelho") : null;
   let uri: URL;
@@ -161,7 +165,7 @@ function androidPlace(path: string): string | null {
   return uri.host.replace(/^com\.|\.documents$|\.provider$|\.fileprovider$/g, "");
 }
 function folderName(path: string) {
-  const place = androidPlace(path);
+  const place = mobilePlace(path);
   if (place) return place;
   const slash = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
   return slash > 0 ? path.slice(0, slash) : path;

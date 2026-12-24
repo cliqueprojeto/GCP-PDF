@@ -17,6 +17,8 @@ export function fontFolders(platform: NodeJS.Platform = process.platform, env: N
     return [join(env.WINDIR ?? 'C:\\Windows', 'Fonts'), join(local, 'Microsoft', 'Windows', 'Fonts'), join(local, 'Microsoft', 'FontCache', '4', 'CloudFonts')];
   }
   // Android: the metric-compatible fonts shipped with the app (Carlito, Caladea, Liberation…) and the system's.
+  // iPhone and iPad: the same bundled fonts and the ones that come with the system.
+  if ((platform as string) === 'ios') return ['/android_asset/app/fonts', '/System/Library/Fonts'];
   if ((platform as string) === 'android') return ['/android_asset/app/fonts', '/system/fonts', '/product/fonts'];
   if (platform === 'darwin') return ['/System/Library/Fonts', '/Library/Fonts', '/Network/Library/Fonts', join(home, 'Library', 'Fonts'),
     ...['Microsoft Word', 'Microsoft Excel', 'Microsoft PowerPoint'].map((app) => `/Applications/${app}.app/Contents/Resources/DFonts`),

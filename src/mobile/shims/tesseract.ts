@@ -10,7 +10,7 @@ export async function createWorker(langs: string | string[], oem?: number, optio
     workerPath: base + 'worker.min.js',
     // One core: every supported WebView has WebAssembly SIMD (the check in main.tsx guarantees a recent engine).
     corePath: base + 'core/tesseract-core-simd-lstm.wasm.js',
-    langPath: options.langPath ? location.origin + fileUrl(options.langPath) : undefined,
+    langPath: options.langPath ? new URL(fileUrl(options.langPath), document.baseURI).href : undefined,
     gzip: options.gzip ?? false,
     cacheMethod: 'none',
     workerBlobURL: false,

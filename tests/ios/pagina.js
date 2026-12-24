@@ -1,0 +1,101 @@
+// Runs inside the app in the simulator (SelfTest.swift), as the body of an async function. Uses the interface
+// and window.gcp exactly as a person's taps do; only the system's own pickers are answered here.
+const native = (method, ...args) => { const r = JSON.parse(prompt('gcp:' + method, JSON.stringify(args))); if (!r.ok) throw new Error(r.e); return r.v; };
+const OUT = '/gcp/files/saida', wait = ms => new Promise(r => setTimeout(r, ms));
+const results = [], errors = [];
+addEventListener('error', e => errors.push(String(e.message)));
+addEventListener('unhandledrejection', e => errors.push('promessa: ' + String(e.reason?.message ?? e.reason)));
+addEventListener('gcp-mobile-error', e => errors.push('app: ' + e.detail));
+const until = async (test, label, ms = 60000) => { const end = Date.now() + ms; for (;;) { const v = await test(); if (v) return v; if (Date.now() > end) throw new Error('tempo esgotado: ' + label); await wait(100); } };
+const check = async (name, body, ms = 120000) => {
+  const start = Date.now();
+  try { const detail = await Promise.race([body(), wait(ms).then(() => { throw new Error('tempo esgotado'); })]); results.push({name, ok: true, ms: Date.now() - start, detail}); }
+  catch (e) { results.push({name, ok: false, ms: Date.now() - start, detail: String(e?.message ?? e) + ' ' + String(e?.stack ?? '').split('\n').slice(0, 3).join(' | ')}); }
+  write(OUT + '/andamento.json', new TextEncoder().encode(JSON.stringify({results, errors})));
+};
+const write = (path, bytes) => { const id = native('fsBegin', path, 'w'); for (let i = 0; i < bytes.length; i += 600000) { let s = ''; for (const b of bytes.subarray(i, i + 600000)) s += String.fromCharCode(b); native('fsChunk', id, btoa(s)); } native('fsEnd', id, false); };
+const photo = async name => { await wait(700); write(`${OUT}/foto-${name}`, new Uint8Array(0)); await until(() => !native('fsStat', `${OUT}/foto-${name}`).exists, 'foto ' + name, 20000).catch(() => {}); };
+const assert = (value, text) => { if (!value) throw new Error(text); };
+native('fsMkdir', OUT, true);
+
+// The system's pickers: "save" lands in the output folder.
+const port = webkit.messageHandlers.gcp, post = port.postMessage.bind(port);
+let saveName = '';
+port.postMessage = message => {
+  const input = JSON.parse(message.payload);
+  const answer = v => setTimeout(() => window.__gcpNative.receive(JSON.stringify({type: 'resolve', id: message.id, ok: true, v})), 0);
+  if (message.method === 'save') { saveName = `${OUT}/${input.name}`; return answer(saveName); }
+  if (message.method === 'folder') return answer(OUT);
+  if (message.method === 'share') return answer(true);
+  return post(message);
+};
+const gcp = window.gcp, DOCS = '/gcp/files/teste';
+const workspace = () => gcp.getWorkspace();
+const current = async () => { const w = await workspace(); return w.documents.find(d => d.id === w.activeDocumentId); };
+const open = async path => { const before = (await workspace()).documents.length; await gcp.openFiles([path]); await until(async () => (await workspace()).documents.length > before, 'documento aberto'); return current(); };
+const click = (selector, text) => { const el = [...document.querySelectorAll(selector)].find(e => !text || e.textContent.includes(text)); if (!el) throw new Error(`não encontrado: ${selector} ${text ?? ''}`); el.click(); return el; };
+const head = bytes => new TextDecoder('latin1').decode(bytes.subarray(0, 5));
+const quick = GCP_MODE === 'rapido';
+
+await check('ambiente', async () => {
+  assert(crypto.randomUUID, 'sem randomUUID'); assert(crypto.subtle, 'sem crypto.subtle');
+  const info = native('info');
+  return JSON.stringify({secure: isSecureContext, ...info, size: [innerWidth, innerHeight], dpr: devicePixelRatio});
+});
+await check('primeira tela com permissões', async () => { await until(() => document.querySelector('.permission-list'), 'janela de permissões', 15000); const n = document.querySelectorAll('.permission-list li').length; await photo('01-permissoes'); click('.modal-footer .button.primary'); return n + ' itens'; });
+await photo('02-inicio');
+await check('abrir PDF', async () => { const d = await open(`${DOCS}/relatorio-cultural.pdf`); await until(() => document.querySelector('.page-sheet:not(.loading) canvas'), 'página na tela'); await photo('03-documento'); return d.name; });
+await check('editar texto na interface', async () => {
+  const before = (await current()).revision;
+  click('.ribbon-tabs button', 'Editar');
+  const box = await until(() => [...document.querySelectorAll('.page-sheet .source-box.text')][1], 'parágrafos editáveis');
+  const r = box.getBoundingClientRect(), at = {bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 1};
+  box.dispatchEvent(new PointerEvent('pointerdown', at)); box.dispatchEvent(new PointerEvent('pointerup', {...at, buttons: 0})); box.dispatchEvent(new MouseEvent('click', at)); 
+  const editor = await until(() => document.querySelector('.source-editor'), 'editor de parágrafo', 10000);
+  editor.focus(); document.execCommand('selectAll'); document.execCommand('insertText', false, 'Relatório editado no aparelho');
+  await photo('04-edicao');
+  editor.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true}));
+  await until(async () => (await current()).revision > before, 'revisão nova');
+  const d = await current(), objects = await gcp.getSourceObjects(d.id, d.pages[0].id);
+  assert(objects.paragraphs.some(p => p.text.includes('editado no aparelho')), 'texto não mudou: ' + objects.paragraphs.map(p => p.text).slice(0, 3).join(' / '));
+});
+if (GCP_EXTERNAL) await check('salvar em arquivo de fora do aplicativo', async () => {
+  const d = await open(GCP_EXTERNAL); await gcp.applyOperation(d.id, {type: 'rotate', pages: [0], degrees: 90}, d.revision);
+  const path = await gcp.saveDocument(d.id); assert(path?.startsWith('/saf/'), 'caminho ' + path); return path;
+});
+for (const file of ['projeto.docx', 'orcamento.xlsx', 'apresentacao.pptx', 'notas.txt', 'nota.xml']) await check('converter ' + file, async () => {
+  const d = await open(`${DOCS}/${file}`), bytes = await gcp.getComparisonPdf(d.id);
+  assert(head(bytes) === '%PDF-', 'não é PDF'); write(`${OUT}/${file}.pdf`, bytes);
+  if (file === 'projeto.docx') { await until(() => document.querySelector('.page-sheet:not(.loading) canvas'), 'página na tela'); await photo('05-word'); }
+  return d.pages.length + ' páginas';
+});
+await check('reconhecer texto (OCR)', async () => {
+  const d = await open(`${DOCS}/digitalizado.pdf`); await gcp.runOcr(d.id);
+  const bytes = await gcp.getComparisonPdf(d.id); write(`${OUT}/ocr.pdf`, bytes);
+  const stats = await gcp.documentStats(d.id); assert(stats.words >= 8, `só ${stats.words} palavras`); return stats.words + ' palavras';
+}, 180000);
+if (!quick) {
+  let id;
+  await check('formulário, marca-dágua, ocultação', async () => {
+    const d = await open(`${DOCS}/relatorio-cultural.pdf`); id = d.id;
+    await gcp.addFormField(id, d.pages[0].id, {type: 'text', rect: {x: 60, y: 450, w: 200, h: 24, width: 200, height: 24}});
+    await gcp.applyDocumentTool(id, {kind: 'watermark', text: 'CÓPIA', opacity: .2, rotation: 45, color: '#7140e6', behind: false});
+    return 'tarjas: ' + await gcp.applyDocumentTool(id, {kind: 'redact', find: 'Oficina', fill: '#000000'});
+  });
+  for (const format of ['pdf', 'docx', 'xlsx', 'pptx', 'png', 'txt', 'image-pdf']) await check('exportar ' + format, async () => { const path = await gcp.exportDocument(id, {format, mode: 'editable', dpi: 110}); assert(path, 'sem arquivo'); return String(path); });
+  await check('compactar', async () => { const r = await gcp.compressPreview(id, {level: 'medium', metadata: false, bookmarks: false, attachments: false, comments: false}); assert(r.size > 0, 'vazio'); return JSON.stringify(r); });
+  await check('proteger com senha', async () => { const path = await gcp.protectDocument(id, {openPassword: 'teste123', permissionsPassword: 'dono123', printing: 'high', changes: 'none', copy: false, encryption: 'aes-256'}); assert(path, 'sem arquivo'); return path; });
+  await check('PDF/A', async () => { const r = await gcp.savePdfA(id, '2b'); assert(r?.path, 'sem arquivo ' + JSON.stringify(r)); return JSON.stringify(r); });
+  await check('marcadores', async () => { await gcp.editBookmarks(id, {type: 'add', title: 'Início', page: 0}); const list = await gcp.listBookmarks(id); assert(list.length === 1, 'sem marcador'); });
+  await check('exportar EPUB', async () => { const a = await gcp.analyzeEpub(id); const path = await gcp.exportEpub(id, {title: 'Teste', author: 'GCP', language: 'pt-BR', chapters: a.chapters}); assert(path, 'sem arquivo'); return path; });
+  await check('chave de IA guardada no Keychain', async () => { const c = await gcp.getAiConfig(); const s = await gcp.saveAiConfig({...c, key: 'chave-de-teste'}); assert(s.hasKey, 'não guardou'); await gcp.saveAiConfig({...c, key: ''}); });
+  await check('backup com senha', async () => { const path = await gcp.exportBackup({}, 'senha-segura-1'); assert(path, 'sem arquivo'); await gcp.importBackup({}, 'senha-segura-1', path); return path; });
+  await check('dicionário', async () => { const r = await gcp.lookupSynonyms('cultura', 'pt'); assert(r.meanings.length, 'vazio'); return r.meanings[0].words.slice(0, 4).join(', '); });
+  await check('imprimir (prévia)', async () => { const r = await gcp.printPreview(id, [0]); assert(r.length === 1, 'sem prévia'); });
+  await check('consulta de versão no GitHub', async () => JSON.stringify(await gcp.checkUpdates())?.slice(0, 200));
+}
+await check('livro EPUB', async () => { await gcp.openFiles([`${DOCS}/livro.epub`]); await until(() => document.querySelector('.book-reader'), 'leitor'); await photo('06-livro'); });
+await check('voltar com o gesto da borda', async () => { for (let i = 0; i < 4 && document.querySelector('.book-reader'); i++) { window.__gcpNative.receive(JSON.stringify({type: 'event', name: 'back', value: {}})); await wait(600); } assert(!document.querySelector('.book-reader'), 'o leitor não fechou'); });
+await check('quadrinho CBZ', async () => { await gcp.openFiles([`${DOCS}/quadrinho.cbz`]); await until(() => document.querySelector('.comic-stage img, .comic-stage canvas'), 'página do quadrinho'); await photo('07-quadrinho'); for (let i = 0; i < 4 && document.querySelector('.comic-stage'); i++) { window.__gcpNative.receive(JSON.stringify({type: 'event', name: 'back', value: {}})); await wait(600); } });
+await photo('08-final');
+return JSON.stringify({results, errors, fim: true});

@@ -4,12 +4,13 @@ import {fromBase64, hasNative, nativeInfo, request, toBase64} from './native';
 /** Node globals the desktop engine expects (imported first, before any engine module evaluates). */
 const info = nativeInfo();
 const arch = ({'arm64-v8a': 'arm64', 'armeabi-v7a': 'arm', x86_64: 'x64', x86: 'ia32'} as Record<string, string>)[info.abi] ?? 'arm64';
+const platform = info.platform ?? 'android';
 const g = globalThis as unknown as Record<string, unknown>;
 g.Buffer ??= Buffer;
 g.global ??= globalThis;
 g.process = {
-  platform: 'android', arch, env: {GCP_PDF_PLATFORM: 'android'}, argv: ['/gcp-pdf'], execPath: '/gcp-pdf', pid: 1,
-  cwd: () => info.files, version: 'v24.0.0', release: {name: 'android'},
+  platform, arch, env: {GCP_PDF_PLATFORM: platform}, argv: ['/gcp-pdf'], execPath: '/gcp-pdf', pid: 1,
+  cwd: () => info.files, version: 'v24.0.0', release: {name: platform},
   nextTick: (fn: (...args: unknown[]) => void, ...args: unknown[]) => queueMicrotask(() => fn(...args)),
   on() {}, once() {}, off() {}, emit() {}, emitWarning(message: unknown) { console.warn(message); },
   hrtime: Object.assign((previous?: [number, number]) => { const t = performance.now(), s = Math.floor(t / 1000), n = Math.floor((t % 1000) * 1e6); return previous ? [s - previous[0], n - previous[1]] : [s, n]; }, {bigint: () => BigInt(Math.floor(performance.now() * 1e6))}),
@@ -18,7 +19,13 @@ g.process = {
 };
 
 /** Like the desktop (Node's fetch), calls to AI providers and GitHub are not bound by browser CORS rules: they go
- * through Android's HTTP client. Requests to the app's own origin stay in the WebView. */
+ * through the system's HTTP client. Requests to the app's own origin stay in the WebView. */
+// Safari 16 and 17 (iPads and iPhones that no longer get new systems) lack it; everything else is there.
+(Promise as unknown as {withResolvers?: unknown}).withResolvers ??= function <T>(this: PromiseConstructor) {
+  let resolve!: (value: T) => void, reject!: (reason: unknown) => void;
+  const promise = new this<T>((a, b) => { resolve = a as (value: T) => void; reject = b; });
+  return {promise, resolve, reject};
+};
 const pageFetch = globalThis.fetch.bind(globalThis);
 async function bodyBytes(body: BodyInit | null | undefined): Promise<Uint8Array | null> {
   if (body == null) return null;
@@ -30,6 +37,7 @@ async function bodyBytes(body: BodyInit | null | undefined): Promise<Uint8Array 
 }
 if (hasNative) globalThis.fetch = async (input: RequestInfo | URL, init: RequestInit = {}) => {
   const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+  // (On iPhone the app's own address is not http, so the protocol alone tells it apart.)
   if (url.origin === location.origin || !/^https?:$/.test(url.protocol)) return pageFetch(input, init);
   const signal = init.signal ?? (input instanceof Request ? input.signal : undefined);
   signal?.throwIfAborted();

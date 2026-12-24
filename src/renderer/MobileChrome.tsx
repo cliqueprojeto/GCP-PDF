@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import { t as translateUi } from "./i18n";
 
-/** Phones and tablets: the Android build marks the page with `mobile`; compact layouts are the narrow ones. */
+/** Phones and tablets: the mobile builds mark the page with `mobile`; compact layouts are the narrow ones. */
 export function isMobileDevice() { return document.documentElement.classList.contains("mobile"); }
 export function useCompact(): boolean {
   // Narrow windows and short ones (a phone held sideways) use the compact layout.
@@ -22,9 +22,16 @@ export function useCompact(): boolean {
   return compact;
 }
 
-/** Android-only services of the mobile shell (src/mobile/shell.tsx): sharing the document as it is now. */
-export function mobileShell(): { share(id: string, name: string): Promise<void> } | undefined {
-  return (window as unknown as { gcpMobile?: { share(id: string, name: string): Promise<void> } }).gcpMobile;
+/** What a permission is for, as the system reports it now. */
+export interface MobilePermission { id: "camera" | "notifications"; state: "granted" | "denied" | "ask" }
+/** Services of the mobile shell (src/mobile/shell.tsx): sharing the document as it is now and, on iPhone and
+ * iPad, the permissions. */
+export interface MobileShell {
+  share(id: string, name: string): Promise<void>;
+  permissions?: { list(): Promise<MobilePermission[]>; ask(id: string): Promise<void>; changed(listener: () => void): () => void };
+}
+export function mobileShell(): MobileShell | undefined {
+  return (window as unknown as { gcpMobile?: MobileShell }).gcpMobile;
 }
 
 export interface MobileMenuItem { id: string; label: string; icon: React.ReactNode; run: () => void; disabled?: boolean; danger?: boolean; group: string }

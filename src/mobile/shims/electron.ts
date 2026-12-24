@@ -1,12 +1,13 @@
 import {Buffer} from 'buffer';
 import {PDFDocument} from 'pdf-lib';
-import {call, hasNative, nativeInfo, request} from '../native';
+import {call, hasNative, isApple, nativeInfo, request} from '../native';
+import {printJobs, type PageBox} from '../apple-print';
 import {readFile, writeFile, rm} from './fs-promises';
 import {basename, dirname, extname, join} from './path';
 import {fileURLToPath, pathToFileURL} from './url';
 
 /**
- * The parts of Electron the desktop main process uses, on Android. There is one real window (the interface
+ * The parts of Electron the desktop main process uses, on phones and tablets. There is one real window (the interface
  * already on screen); hidden windows only load generated HTML to print it to PDF, and "quick" windows are
  * shown by the mobile shell as full-screen sheets. IPC keeps Electron's semantics: arguments and answers are
  * copied (structured clone), never shared.
@@ -47,6 +48,8 @@ export const host = {
     set.add(listener);
     return () => { set.delete(listener); };
   },
+  /** What the main process would announce to a window (`gcp:action`…), said by the shell. */
+  send(windowId: number, channel: string, value: unknown) { WebContents.all.get(windowId)?.send(channel, value); },
   close(windowId: number) { WebContents.all.get(windowId)?.owner.close(); },
 };
 function hostEvent(event: HostEvent) { for (const listener of hostListeners) listener(event); }
@@ -114,6 +117,14 @@ class WebContents extends Emitter {
   print(options: {silent?: boolean; color?: boolean} = {}, callback?: (ok: boolean, reason: string) => void) {
     const file = this.owner.file;
     if (!file) { callback?.(false, 'Nada para imprimir.'); return; }
+    if (isApple() && !/\.pdf$/i.test(file)) {
+      // The Apple print service takes a finished PDF.
+      const pdf = file.replace(/(\.html?)?$/i, '.impressao.pdf');
+      htmlFileToPdf(file, {}).then(bytes => writeFile(pdf, bytes)).then(() => request('print', {path: pdf, kind: 'pdf', name: 'GCP-PDF', color: options.color !== false}))
+        .then(() => callback?.(true, ''), error => callback?.(false, String(error?.message ?? error)))
+        .finally(() => rm(pdf, {force: true}).catch(() => {}));
+      return;
+    }
     request('print', {path: file, kind: /\.pdf$/i.test(file) ? 'pdf' : 'html', name: 'GCP-PDF', color: options.color !== false})
       .then(() => callback?.(true, ''), error => callback?.(false, String(error?.message ?? error)));
   }
@@ -155,7 +166,7 @@ export class BrowserWindow extends Emitter {
   maximize() {} unmaximize() {} minimize() {} restore() {}
   isMaximized() { return true; } isMinimized() { return false; } isVisible() { return !this.hidden; } isFocused() { return focused === this; }
   isFullScreen() { return this.fullscreen; }
-  setFullScreen(value: boolean) { this.fullscreen = value; hostEvent({type: 'fullscreen', value}); }
+  setFullScreen(value: boolean) { this.fullscreen = value; if (isApple()) call('fullscreen', value); hostEvent({type: 'fullscreen', value}); }
   setTitle(_title: string) {} setMenuBarVisibility() {} setBounds() {}
   getBounds() { return {x: 0, y: 0, width: innerWidth, height: innerHeight}; }
   isDestroyed() { return this.destroyedFlag; }
@@ -207,7 +218,33 @@ export function pageSize(html: string): {width: number; height: number} {
 const FONTS = '<link rel="stylesheet" href="/__fs/android_asset/app/fonts/fonts.css">';
 const withFonts = (html: string) => /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, m => m + FONTS) : FONTS + html;
 
+/** iPhone and iPad: WebKit prints one paper size and one set of margins per job, so a document whose sections
+ * have their own pages is printed section by section and joined. */
+async function printApple(file: string, html: string): Promise<{bytes: Uint8Array; size: {width: number; height: number}}> {
+  const jobs = printJobs(withFonts(html)), stem = file.replace(/(\.html?)?$/i, ''), parts: {bytes: Uint8Array; first?: Uint8Array}[] = [];
+  const run = async (name: string, content: string, box: PageBox) => {
+    const source = `${stem}.${name}.apple.html`, output = `${stem}.${name}.apple.pdf`;
+    await writeFile(source, content);
+    try { await request('html-pdf', {path: source, output, ...box}); return new Uint8Array(await readFile(output)); }
+    finally { await rm(source, {force: true}).catch(() => {}); await rm(output, {force: true}).catch(() => {}); }
+  };
+  for (const [n, job] of jobs.entries()) parts.push({
+    bytes: await run(String(n), job.html, job.box),
+    first: job.firstPage ? await run(`${n}-primeira`, job.firstPage, {...job.box, top: 0, right: 0, bottom: 0, left: 0}) : undefined,
+  });
+  const size = {width: jobs[0]!.box.width * PT, height: jobs[0]!.box.height * PT};
+  if (parts.length === 1 && !parts[0]!.first) return {bytes: parts[0]!.bytes, size};
+  const pdf = await PDFDocument.create();
+  for (const part of parts) {
+    const source = await PDFDocument.load(part.bytes, {updateMetadata: false}), pages = await pdf.copyPages(source, source.getPageIndices());
+    pages.forEach(page => pdf.addPage(page));
+    if (part.first && pages[0]) { const [stamp] = await pdf.embedPdf(part.first, [0]); pages[0].drawPage(stamp!, {x: 0, y: 0}); }
+  }
+  return {bytes: await pdf.save(), size};
+}
+
 async function printHtml(file: string, html: string): Promise<{bytes: Uint8Array; size: {width: number; height: number}}> {
+  if (isApple()) return printApple(file, html);
   const size = pageSize(html), source = file.replace(/(\.html?)?$/i, '.android.html'), output = join(dirname(file), basename(file, extname(file)) + '.android.pdf');
   await writeFile(source, withFonts(html));
   try {
@@ -216,7 +253,7 @@ async function printHtml(file: string, html: string): Promise<{bytes: Uint8Array
   } finally { await rm(source, {force: true}).catch(() => {}); await rm(output, {force: true}).catch(() => {}); }
 }
 
-/** Chromium's displayHeaderFooter on Android: the templates are printed as an overlay, one page per body page,
+/** Chromium's displayHeaderFooter on phones and tablets: the templates are printed as an overlay, one page per body page,
  * with the page number and total filled in, then stamped over the body pages (vector, still selectable). */
 async function htmlFileToPdf(file: string, options: {displayHeaderFooter?: boolean; headerTemplate?: string; footerTemplate?: string}): Promise<Uint8Array> {
   const html = String(await readFile(file, 'utf8'));
@@ -265,7 +302,7 @@ export const dialog = {
       const folder = await request<string | null>('folder');
       return {canceled: !folder, filePaths: folder ? [folder] : []};
     }
-    const filePaths = await request<string[]>('open', {multiple: !!options.properties?.includes('multiSelections'), mimes: mimesFor(options.filters)});
+    const filePaths = await request<string[]>('open', {multiple: !!options.properties?.includes('multiSelections'), mimes: mimesFor(options.filters), extensions: (options.filters ?? []).flatMap(f => f.extensions)});
     return {canceled: !filePaths.length, filePaths};
   },
   async showSaveDialog(_window: unknown, options: {defaultPath?: string; filters?: Filter[]} = {}) {
@@ -297,11 +334,11 @@ export const ipcMain = {
   removeHandler(channel: string) { handlers.delete(channel); },
   on() {},
 };
-/** Electron's safeStorage → Android Keystore (AES-GCM, non-exportable key). */
+/** Electron's safeStorage → Android Keystore (AES-GCM, non-exportable key) or the Apple Keychain. */
 export const safeStorage = {
   isAsyncEncryptionAvailable: async () => hasNative,
   isEncryptionAvailable: () => hasNative,
-  getSelectedStorageBackend: () => 'android_keystore',
+  getSelectedStorageBackend: () => isApple() ? 'keychain' : 'android_keystore',
   async encryptStringAsync(text: string) { return Buffer.from(call<string>('encrypt', text), 'utf8'); },
   async decryptStringAsync(data: Uint8Array) { return {result: call<string>('decrypt', Buffer.from(data).toString('utf8')), shouldReEncrypt: false}; },
   encryptString(text: string) { return Buffer.from(call<string>('encrypt', text), 'utf8'); },
@@ -311,4 +348,5 @@ export const webUtils = {getPathForFile: () => ''};
 export const contextBridge = {exposeInMainWorld() {}};
 export const ipcRenderer = {invoke() { throw new Error('Indisponível.'); }, on() {}, removeListener() {}};
 export {appEvents};
+export {appleUpdates} from '../apple-update';
 export default {app, BrowserWindow, dialog, shell, clipboard, nativeTheme, screen, Menu, session, ipcMain, safeStorage, webUtils, contextBridge, ipcRenderer};

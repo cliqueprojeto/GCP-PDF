@@ -1,4 +1,5 @@
 import {app,shell} from 'electron';
+import * as electron from 'electron';
 import {appBundle,installerPattern,linuxPackaging} from './update-target';
 import {existsSync} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -58,7 +59,7 @@ export async function checkForUpdate():Promise<UpdateInfo|null>{
  // A package format the release lacks falls back to the AppImage, which runs on every distribution.
  const names=(pattern:RegExp)=>(best.assets??[]).find((a:any)=>typeof a.name==='string'&&pattern.test(a.name));
  const packaging=linuxPackaging(process.env,existsSync,process.execPath);
- const asset=names(installerPattern(process.platform,process.arch,packaging,true))??names(installerPattern(process.platform,process.arch,packaging))??names(installerPattern(process.platform,process.arch));
+ const asset=names(installerPattern(process.platform,process.arch,packaging,true,apple()?.shell))??names(installerPattern(process.platform,process.arch,packaging))??names(installerPattern(process.platform,process.arch));
  if(!asset)throw new Error(`A versão ${best.tag_name} ainda não tem instalador para ${process.platform}/${process.arch}.`);
  if(process.platform!=='win32'){
   // GitHub publishes the SHA-256 of every release file; with it the update installs itself, as on Windows.
@@ -78,6 +79,8 @@ export async function installUpdate(info:UpdateInfo,progress:(done:number,total:
   // the app and keeps its data.
   await shell.openExternal(info.assetUrl);return;
  }
+ const host=apple();
+ if(host){await host.install(info,progress);return;}
  if(!info.sha256)throw new Error('Esta versão não informa a assinatura de integridade (SHA-256) do instalador; por segurança, baixe-a manualmente do GitHub.');
  const response=await fetch(info.assetUrl,{headers:headers('application/octet-stream'),redirect:'follow',signal:AbortSignal.timeout(30*60_000)}).catch(()=>{throw new Error('Não foi possível baixar a atualização. Verifique a internet.');});
  if(!response.ok||!response.body)throw new Error(explain(response.status));
@@ -96,8 +99,12 @@ export async function installUpdate(info:UpdateInfo,progress:(done:number,total:
  setTimeout(()=>app.quit(),800);
 }
 
+/** The iPhone/iPad app installs its own updates (src/mobile/apple-update.ts). */
+interface AppleUpdates {shell:number;install(info:UpdateInfo,progress:(done:number,total:number)=>void):Promise<void>}
+function apple(){return (electron as unknown as {appleUpdates?:()=>AppleUpdates|undefined}).appleUpdates?.();}
 /** Whether this copy can install the downloaded file by itself (otherwise the downloads page opens). */
 function canReplace(name:string){
+ if(apple())return true;
  if(process.platform==='darwin')return /\.zip$/i.test(name)&&!!appBundle(process.execPath);
  if(process.platform!=='linux')return false;
  if(/\.AppImage$/i.test(name))return !!process.env.APPIMAGE;

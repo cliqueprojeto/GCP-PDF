@@ -1,8 +1,8 @@
 import {Buffer} from 'buffer';
-import {startProcess, call, request} from '../native';
+import {startProcess, call, isApple, request, systemName} from '../native';
 import {basename} from './path';
 
-/** node:child_process for the two programs the engine starts on Android: the editing engine (streamed over
+/** node:child_process for the two programs the engine starts on phones and tablets: the editing engine (streamed over
  * stdio, as on the desktop) and the scanner helper, answered here by the camera and the gallery. */
 type Listener = (...args: any[]) => void;
 class Emitter {
@@ -50,7 +50,7 @@ type Callback = (error: (Error & {killed?: boolean; code?: number | string}) | n
 async function scannerHelper(args: string[]): Promise<string> {
   const [action, ...rest] = args;
   if (action === 'list') return JSON.stringify([{id: 'camera', name: 'Câmera do aparelho'}, {id: 'gallery', name: 'Fotos da galeria'}]);
-  if (action === 'capabilities') return JSON.stringify({sources: [], nativeUi: false, description: rest[0] === 'gallery' ? 'Escolha uma ou várias fotos: cada imagem vira uma página.' : 'Fotografe a página com boa luz, de cima e sem sombras. Cada foto vira uma página.'});
+  if (action === 'capabilities') return JSON.stringify({sources: [], nativeUi: false, description: rest[0] === 'gallery' ? 'Escolha uma ou várias fotos: cada imagem vira uma página.' : isApple() ? 'Aponte para a folha: as bordas são encontradas e a perspectiva é corrigida sozinha. Dá para fotografar várias páginas seguidas.' : 'Fotografe a página com boa luz, de cima e sem sombras. Cada foto vira uma página.'});
   if (action === 'scan') {
     const [device, folder, raw] = rest, options = JSON.parse(raw ?? '{}') as {dpi?: number; color?: string; paper?: string};
     const longSide = {A3: 420, A4: 297, A5: 210, Carta: 279.4, Ofício: 355.6}[options.paper ?? 'A4'] ?? 297;
@@ -69,7 +69,7 @@ export function execFile(file: string, args: string[] = [], options: {timeout?: 
     return {kill() {}};
   }
   if (!/^pdfcraft-cli/.test(name)) {
-    queueMicrotask(() => done(Object.assign(new Error(`O programa ${name} não está disponível no Android.`), {code: 'ENOENT'}), '', ''));
+    queueMicrotask(() => done(Object.assign(new Error(`O programa ${name} não está disponível no ${systemName()}.`), {code: 'ENOENT'}), '', ''));
     return {kill() {}};
   }
   const child = spawn(file, args, {cwd: (options as {cwd?: string}).cwd});

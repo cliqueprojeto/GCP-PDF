@@ -1,5 +1,5 @@
 /* GCP-PDF on phones and tablets.
- * html.mobile   : any Android device (touch sizing, safe areas, no hover-only affordances)
+ * html.mobile   : any phone or tablet, Android or Apple (touch sizing, safe areas, no hover-only affordances)
  * .compact      : phone layout (narrow window): top app bar, tools at the bottom, panels as sheets.
  * Desktop styles stay the base; everything here only adapts them. */
 
@@ -373,3 +373,17 @@
 .compact .help-close { top: calc(12px + var(--safe-top)); width: 40px; height: 40px; }
 .compact .help-art { width: min(240px, 70%); }
 .m-text-fields textarea { field-sizing: content; min-height: 4.5lh; max-height: 42dvh; }
+
+/* Permissions (iPhone and iPad) */
+.permission-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 10px; }
+.permission-list li { display: flex; align-items: center; gap: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 16px; }
+.permission-list li > div { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.permission-list strong { font-size: 15px; }
+.permission-list small { font-size: 12.5px; color: var(--muted); line-height: 1.35; }
+.permission-icon { width: 42px; height: 42px; flex: none; display: grid; place-items: center; border-radius: 13px; background: var(--purple-soft); color: var(--purple); }
+.permission-done { display: inline-flex; align-items: center; gap: 5px; font-size: 13px; font-weight: 600; color: var(--success, #1f8a4c); }
+.permission-list .button { flex: none; }
+
+/* iPhone and iPad: no Safari link previews or callouts over the interface; text keeps its selection menu. */
+.apple.mobile :is(button, a, img, [role="button"]) { -webkit-touch-callout: none; }
+.apple.mobile { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }

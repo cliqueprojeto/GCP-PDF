@@ -42,6 +42,7 @@ import { Home, useRecentFiles, fileKey } from "./Home";
 import { useDriveSync } from "./Backup";
 import { userRegion } from "./FieldFormatPicker";
 import { FORMAT_OPTIONS } from "../shared/field-format-catalog";
+import { PermissionWelcome } from "./Permissions";
 import { useCompact, isMobileDevice, MobileTopBar, MobileMenu, usePinchZoom, mobileShell, MOBILE_ICONS as MI, TAB_ICONS, PROPERTIES_ICON, type MobileMenuItem } from "./MobileChrome";
 
 type Panel = "comments" | "pages" | "bookmarks" | "search" | "signatures" | "ai";
@@ -1343,6 +1344,7 @@ export default function App() {
         </Modal>
       )}
       {themeWelcomeOpen && !themeWelcomeDone && <ThemeWelcome theme={workspace.theme} onTheme={(theme) => void perform(() => window.gcp.setTheme(theme))} onClose={() => { void perform(() => window.gcp.setTheme(workspace.theme)); setThemeWelcomeDone(true); }} />}
+      <PermissionWelcome />
       {modal === "settings" && <SettingsDialog theme={workspace.theme} quickActions={workspace.quickActions} onUpdateFound={(info) => { setModal(null); setUpdate(info); }} onTheme={(theme) => void perform(() => window.gcp.setTheme(theme))} labels={labels} onLabels={(value) => { setLabels(value); store("gcp.labels", value); }} onClose={() => setModal(null)} />}
       {signatureField && active && <SignatureFieldDialog field={signatureField.field} signatures={signatures} onClose={() => setSignatureField(null)}
         onNew={() => { setSignatureField(null); setModal("signature"); notify("Depois de salvar a assinatura, clique de novo no campo para assiná-lo."); }}

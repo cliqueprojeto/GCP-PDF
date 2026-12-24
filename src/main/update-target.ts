@@ -11,7 +11,10 @@ export function linuxPackaging(env:NodeJS.ProcessEnv,exists:(path:string)=>boole
 }
 /** The release file for this computer. `replace` asks for the file the app can install by itself on macOS
  * (the .zip with the app; the .dmg is for people installing by hand). */
-export function installerPattern(platform:string,arch:string,packaging:LinuxPackaging='appimage',replace=false):RegExp {
+export function installerPattern(platform:string,arch:string,packaging:LinuxPackaging='appimage',replace=false,shell=0):RegExp {
+ // iPhone and iPad: `replace` asks for the content the app applies by itself; the .ipa is signed and installed
+ // by the store app the person uses (SideStore, AltStore, TrollStore).
+ if(platform==='ios')return replace?new RegExp(`^GCP-PDF-[\\w.-]+-ios-conteudo-s${shell}\\.zip$`,'i'):/^GCP-PDF-[\w.-]+-ios\.ipa$/i;
  if(platform==='android')return /^GCP-PDF-[\w.-]+-android\.apk$/i;
  if(platform==='win32'&&arch==='x64')return /^GCP-PDF-Instalador-[\w.-]+-x64\.exe$/i;
  if(platform==='darwin'&&['x64','arm64'].includes(arch))return new RegExp(`^GCP-PDF-[\\w.-]+-macOS-${arch}\\.${replace?'zip':'dmg'}$`,'i');

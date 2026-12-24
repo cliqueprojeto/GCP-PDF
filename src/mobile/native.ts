@@ -1,10 +1,20 @@
-/** The Android host (android/…/NativeBridge.kt): the only owner of files, processes, dialogs and devices. */
+/** The native host (android/…/NativeBridge.kt, ios/App/Bridge.swift): the only owner of files, processes,
+ * dialogs and devices. Both answer the same methods. */
 type Envelope = {ok: true; v: unknown} | {ok: false; e: string};
 interface Raw {[method: string]: (...args: never[]) => unknown}
 interface Message {type: 'resolve' | 'proc' | 'event'; id?: number; ok?: boolean; v?: unknown; e?: string; kind?: string; data?: string; name?: string; value?: unknown}
-export interface NativeInfo {files: string; cache: string; version: string; sdk: number; abi: string; locales: string[]; model: string; webView: string; dark: boolean; tablet: boolean; engine: boolean}
+export interface NativeInfo {files: string; cache: string; version: string; sdk: number; abi: string; locales: string[]; model: string; webView: string; dark: boolean; tablet: boolean; engine: boolean; /** Only the iPhone/iPad host names itself. */ platform?: 'ios'; /** Which native shell this is: content updates apply inside the app only for the same one. */ shell?: number}
 
-const raw = (globalThis as unknown as {GcpNative?: Raw}).GcpNative;
+/** iPhone and iPad have no synchronous JavaScript objects: a synchronous call travels as a `prompt()` that the
+ * host answers at once (nothing is shown), and long requests as posted messages. */
+function appleHost(): Raw | undefined {
+  const port = (globalThis as unknown as {webkit?: {messageHandlers?: {gcp?: {postMessage(value: unknown): void}}}}).webkit?.messageHandlers?.gcp;
+  if (!port) return undefined;
+  return new Proxy({} as Raw, {get: (_target, method: string) => method === 'request'
+    ? (id: number, name: string, payload: string) => port.postMessage({id, method: name, payload})
+    : (...args: unknown[]) => prompt('gcp:' + method, JSON.stringify(args)) ?? '{"ok":false,"e":"O aplicativo não respondeu."}'});
+}
+const raw = (globalThis as unknown as {GcpNative?: Raw}).GcpNative ?? appleHost();
 export const hasNative = !!raw;
 
 /** Errors carry Node's `code` (ENOENT, EEXIST, EACCES…) so the engine reacts to them as on the desktop. */
@@ -16,7 +26,7 @@ export function nativeError(message: string): Error & {code?: string} {
 }
 
 export function call<T>(method: string, ...args: unknown[]): T {
-  if (!raw) throw new Error('Recurso disponível apenas no aplicativo Android.');
+  if (!raw) throw new Error('Recurso disponível apenas no aplicativo instalado.');
   const reply = JSON.parse(String((raw[method] as (...a: unknown[]) => unknown)(...args))) as Envelope;
   if (!reply.ok) throw nativeError(reply.e);
   return reply.v as T;
@@ -28,7 +38,7 @@ const processes = new Map<number, (kind: string, data: string) => void>();
 const listeners = new Map<string, Set<(value: never) => void>>();
 
 export function request<T>(method: string, payload: Record<string, unknown> = {}): Promise<T> {
-  if (!raw) return Promise.reject(new Error('Recurso disponível apenas no aplicativo Android.'));
+  if (!raw) return Promise.reject(new Error('Recurso disponível apenas no aplicativo instalado.'));
   const id = nextId++;
   return new Promise<T>((resolve, reject) => {
     pending.set(id, {resolve: resolve as (value: unknown) => void, reject});
@@ -58,7 +68,7 @@ export function startProcess(command: string, args: string[], cwd: string | unde
       const waiter = pending.get(message.id!);
       if (!waiter) return;
       pending.delete(message.id!);
-      if (message.ok) waiter.resolve(message.v); else waiter.reject(nativeError(message.e ?? 'Falha no Android.'));
+      if (message.ok) waiter.resolve(message.v); else waiter.reject(nativeError(message.e ?? 'Falha no sistema.'));
     } else if (message.type === 'proc') {
       processes.get(message.id!)?.(message.kind!, message.data ?? '');
     } else if (message.type === 'event') {
@@ -73,7 +83,11 @@ export function nativeInfo(): NativeInfo {
   return cached;
 }
 
-/** URL that streams an engine path's bytes (see MainActivity.FilePathHandler). */
+export const isApple = () => nativeInfo().platform === 'ios';
+/** The system's name as people know it, for messages. */
+export const systemName = () => isApple() ? (nativeInfo().tablet ? 'iPad' : 'iPhone') : 'Android';
+
+/** URL that streams an engine path's bytes (see MainActivity.FilePathHandler and ios/App/ContentScheme.swift). */
 export function fileUrl(path: string): string {
   return '/__fs' + path.split('/').map(encodeURIComponent).join('/');
 }

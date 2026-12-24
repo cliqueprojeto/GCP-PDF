@@ -3,8 +3,9 @@ import react from '@vitejs/plugin-react';
 import {hoverMedia} from './scripts/hover-media.mjs';
 import {fileURLToPath} from 'node:url';
 
-/** The Android app's web layer: the desktop interface and main process in one page, with Node and Electron
- * replaced by the adapters in src/mobile/shims. Built into the Android project's assets. */
+/** The web layer of the Android and iPhone/iPad apps: the desktop interface and main process in one page, with
+ * Node and Electron replaced by the adapters in src/mobile/shims. See scripts/mobile-content.mjs. */
+const apple = process.env.GCP_MOBILE_PLATFORM === 'ios';
 const shim = (name: string) => fileURLToPath(new URL(`./src/mobile/shims/${name}`, import.meta.url));
 const exact = (names: string[]) => new RegExp(`^(?:${names.map(n => n.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')).join('|')})$`);
 export default defineConfig({
@@ -33,13 +34,17 @@ export default defineConfig({
       {find: exact(['@napi-rs/canvas']), replacement: shim('canvas.ts')},
       {find: exact(['tesseract.js']), replacement: shim('tesseract.ts')},
       // One PDF.js for the interface and the engine (its worker is configured once).
-      {find: exact(['pdfjs-dist/legacy/build/pdf.mjs']), replacement: 'pdfjs-dist/build/pdf.mjs'},
+      // The system web view of older iPads lacks functions the modern build expects: there it is the legacy one.
+      ...(apple ? [
+        {find: exact(['pdfjs-dist', 'pdfjs-dist/build/pdf.mjs']), replacement: 'pdfjs-dist/legacy/build/pdf.mjs'},
+        {find: /^pdfjs-dist\/build\/pdf\.worker(\.min)?\.mjs/, replacement: 'pdfjs-dist/legacy/build/pdf.worker$1.mjs'},
+      ] : [{find: exact(['pdfjs-dist/legacy/build/pdf.mjs']), replacement: 'pdfjs-dist/build/pdf.mjs'}]),
     ],
   },
   build: {
-    outDir: fileURLToPath(new URL('./android/app/src/main/assets/www', import.meta.url)),
+    outDir: process.env.GCP_MOBILE_OUT || fileURLToPath(new URL('./android/app/src/main/assets/www', import.meta.url)),
     emptyOutDir: true,
-    target: 'es2022',
+    target: apple ? 'safari16.4' : 'es2022',
     chunkSizeWarningLimit: 20000,
     sourcemap: false,
     assetsInlineLimit: 0,

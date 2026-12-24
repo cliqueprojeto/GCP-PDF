@@ -1,3 +1,4 @@
+import {isMobile} from '../shared/platform';
 import {DEFAULT_PRINT_LAYOUT, printSheet, type PrintRequest} from '../shared/print-layout';
 import {printMarkup} from './print-sheet';
 import {userMessage} from '../shared/errors';
@@ -894,7 +895,7 @@ function registerIpc(){
   lookupTranslation:(_view,text,from,to)=>{if(typeof text!=='string'||text.length>2000||!['pt','en','es','auto'].includes(from)||!['pt','en','es'].includes(to))throw new Error('Selecione um texto de até 2.000 caracteres.');return dictionaries.translate(text,from,to);},
   translateWithAi:(_view,text,to)=>{if(typeof text!=='string'||!text.trim()||text.length>8000||!['pt','en','es'].includes(to))throw new Error('Selecione um texto de até 8.000 caracteres.');const name={pt:'português do Brasil',en:'inglês',es:'espanhol'}[to as 'pt'|'en'|'es'];return (async()=>requestAnswer(settings.config(),await settings.secret(),`Traduza para ${name} o trecho a seguir, mantendo o sentido e o tom. Responda somente com a tradução, sem comentários.`,text,(async(url:string,options:RequestInit)=>{let response:Response;try{response=await fetch(url,options);}catch(error){await settings.recordAiUsage(0).catch(()=>{});throw error;}await settings.recordAiUsage(response.status).catch(()=>{});return response;}) as typeof fetch))();},setDictionaryPreferences:(_view,input)=>settings.setDictionary(input),
   // ── Backup and Google Drive sync ─────────────────────────────────────────────────────────────
-  backupStatus:()=>{const d=settings.drive(),client=d.client??builtInClient();return {drive:{available:process.platform!=='android' as string,configured:!!client,custom:!!d.client,connected:!!d.token,email:d.email??'',lastSync:d.lastSync??'',auto:d.auto!==false}};},
+  backupStatus:()=>{const d=settings.drive(),client=d.client??builtInClient();return {drive:{available:!isMobile(),configured:!!client,custom:!!d.client,connected:!!d.token,email:d.email??'',lastSync:d.lastSync??'',auto:d.auto!==false}};},
   exportBackup:async(view,local:Record<string,unknown>,password?:string)=>{
    const day=new Date().toISOString().slice(0,10);
    const result=await saveDialog(view.window,{title:'Exportar backup do GCP-PDF',defaultPath:join(settings.lastFolder??app.getPath('documents'),`GCP-PDF-backup-${day}.json`),filters:[{name:'Backup do GCP-PDF',extensions:['json']}]});
@@ -1057,8 +1058,8 @@ function registerIpc(){
    const known=new Set(quick.state.files.map(file=>file.path));
    if(!Array.isArray(input?.files)||!input.files.length||input.files.some(file=>!known.has(file.path)))throw new Error('Adicione pelo menos um arquivo.');
    const progress=(text:string)=>action(quick,'progress:'+text);
-   // Android files have no folder of their own to write next to: the destination folder is chosen once.
-   if(!input.folder&&process.platform==='android'){const chosen=await openDialog(quick.window,{title:'Pasta de destino',properties:['openDirectory','createDirectory']});if(chosen.canceled||!chosen.filePaths[0])return [];input={...input,folder:chosen.filePaths[0]};}
+   // Files on phones and tablets have no folder of their own to write next to: the destination folder is chosen once.
+   if(!input.folder&&isMobile()){const chosen=await openDialog(quick.window,{title:'Pasta de destino',properties:['openDirectory','createDirectory']});if(chosen.canceled||!chosen.filePaths[0])return [];input={...input,folder:chosen.filePaths[0]};}
    try{
     if(quick.state.action==='combine'){
      if(input.files.length<2)throw new Error('Escolha pelo menos dois arquivos para combinar.');
@@ -1183,8 +1184,8 @@ else{
   if(!process.env.VITE_DEV_SERVER_URL)session.defaultSession.webRequest.onBeforeRequest((details,callback)=>{callback({cancel:!['file:','data:','blob:','devtools:'].some(protocol=>details.url.startsWith(protocol))});});
   // Quick actions are installed automatically (idempotent) so they also follow the app after an update or move.
   // Test profiles never change the real desktop or the Windows registry.
-  // Android has no file-manager context menus to install.
-  if(app.isPackaged&&process.env.GCP_PDF_TEST_MODE!=='1'&&process.platform!=='android')void installQuickActions(settings.quickActions).catch(error=>action(mainView(),'notice:Não foi possível configurar as ações rápidas: '+String(error.message||error)));
+  // Phones and tablets have no file-manager context menus to install.
+  if(app.isPackaged&&process.env.GCP_PDF_TEST_MODE!=='1'&&!isMobile())void installQuickActions(settings.quickActions).catch(error=>action(mainView(),'notice:Não foi possível configurar as ações rápidas: '+String(error.message||error)));
   setTimeout(()=>void backgroundUpdateCheck(),8000);
   ready=true;handleLaunch(process.argv);for(const {args,cwd} of early.splice(0))handleLaunch(args,cwd);
   if(process.env.GCP_PDF_TEST_MODE==='1')(globalThis as any).__gcpTest={scanner,store,views,quicks,createWindow,createQuickWindow,notify,settings,engine};

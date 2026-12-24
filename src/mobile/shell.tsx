@@ -1,6 +1,6 @@
 import React from 'react';
 import {createRoot, type Root} from 'react-dom/client';
-import {call, hasNative, nativeInfo, onNative, request} from './native';
+import {call, hasNative, isApple, nativeInfo, onNative, request} from './native';
 import {writeFile, mkdir} from './shims/fs-promises';
 import {host} from './shims/electron';
 import {setQuickWindow} from './bridge';
@@ -23,6 +23,7 @@ function applyInsets(insets: Insets) {
 function classify() {
   const info = nativeInfo(), shortSide = Math.min(innerWidth, innerHeight);
   root.classList.add('mobile');
+  root.classList.toggle('apple', isApple());
   root.classList.toggle('tablet', info.tablet || shortSide >= 600);
   root.classList.toggle('phone', !(info.tablet || shortSide >= 600));
   root.classList.toggle('landscape', innerWidth > innerHeight);
@@ -180,12 +181,18 @@ export function startShell(windowId: number) {
   comicSwipes();
   if (navigator.maxTouchPoints > 0) touchTextSelection();
   mainWindow = windowId;
-  (window as unknown as {gcpMobile: unknown}).gcpMobile = {share};
+  (window as unknown as {gcpMobile: unknown}).gcpMobile = {share, permissions: isApple() ? {
+    list: () => request('permissions'),
+    ask: (id: string) => request('permission', {id}),
+    changed: (listener: () => void) => onNative('permissions', listener),
+  } : undefined};
   classify();
   addEventListener('resize', classify);
   onNative<Insets>('insets', applyInsets);
   onNative('back', back);
   onNative('launch', () => void openLaunched());
+  // The notice about a new version was tapped: check and show it.
+  onNative('update', () => void host.invoke(mainWindow, 'gcp:checkUpdates', []).then(found => { if (found) host.send(mainWindow, 'gcp:action', 'update-available'); }, error => window.dispatchEvent(new CustomEvent('gcp-mobile-error', {detail: String((error as Error).message ?? error)}))));
   host.onEvent(event => {
     if (event.type === 'window' && event.hash === 'quick') void openQuick(event.id);
     else if (event.type === 'closed' && event.id === quickId) closeQuick(false);

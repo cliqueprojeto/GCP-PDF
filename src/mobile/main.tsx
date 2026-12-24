@@ -1,10 +1,10 @@
 import './globals';
-import {hasNative, call, onNative, nativeInfo} from './native';
+import {hasNative, call, isApple, onNative, nativeInfo} from './native';
 import {host, dialog} from './shims/electron';
 import {createBridge} from './bridge';
 import {startShell} from './shell';
 
-/** Android entry: the desktop main process runs in this page (src/main/index.ts with the Android adapters),
+/** Phone and tablet entry: the desktop main process runs in this page (src/main/index.ts with the adapters in shims/),
  * then the same interface starts with the mobile shell around it. */
 function unsupported(): string | null {
   const missing = [
@@ -18,6 +18,11 @@ function unsupported(): string | null {
 
 async function start() {
   const old = unsupported();
+  if (old && isApple()) {
+    document.getElementById('root')!.innerHTML = `<main class="webview-update"><h1>Atualize o sistema</h1><p>O GCP-PDF precisa do iOS ou iPadOS 16.4 ou mais recente. Este aparelho está na versão ${old}.</p><p>Abra <b>Ajustes › Geral › Atualização de Software</b>.</p></main>`;
+    if (hasNative) call('ready');
+    return;
+  }
   if (old) {
     document.getElementById('root')!.innerHTML = `<main class="webview-update"><h1>Atualize o Android System WebView</h1><p>O GCP-PDF usa o motor do Chrome do Android para abrir e converter documentos. A versão instalada (${old}) é antiga demais.</p><p>Abra a Play Store e atualize <b>Android System WebView</b> e <b>Google Chrome</b>, depois abra o GCP-PDF de novo.</p></main>`;
     if (hasNative) call('ready');

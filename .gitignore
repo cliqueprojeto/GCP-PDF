@@ -37,3 +37,11 @@ assets/tessdata/eng.traineddata
 assets/tessdata/spa.traineddata
 
 assets/scanner/gcp-scanner
+
+# iPhone e iPad: projeto do Xcode e arquivos gerados na compilação
+ios/build/
+ios/*.xcodeproj/
+testes-ios/
+evidencias/
+sim/
+*.tar

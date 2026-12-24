@@ -1,3 +1,4 @@
+import {isMobile} from '../shared/platform';
 import {execFile} from 'node:child_process';
 import {mkdtemp,readdir,readFile,rm,stat} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -75,8 +76,8 @@ export class Scanner {
  constructor(private assets:string,private platform=process.platform,private execute:Runner=run){}
  private helper(action:string,args:string[],signal?:AbortSignal){
   if(this.platform==='win32')return this.execute('powershell.exe',['-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',join(this.assets,'scanner','wia.ps1'),action,...args],signal);
-  // Android: the app's camera and gallery answer the same helper contract (see src/mobile/shims/child-process.ts).
-  if(this.platform==='darwin'||this.platform==='android')return this.execute(join(this.assets,'scanner','gcp-scanner'),[action,...args],signal);
+  // Phones and tablets: the app's camera and gallery answer the same helper contract (see src/mobile/shims/child-process.ts).
+  if(this.platform==='darwin'||isMobile(this.platform))return this.execute(join(this.assets,'scanner','gcp-scanner'),[action,...args],signal);
   throw new Error('Serviço de scanner indisponível.');
  }
  async devices(signal?:AbortSignal):Promise<ScannerDevice[]>{

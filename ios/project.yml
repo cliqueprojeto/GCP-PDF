@@ -1,0 +1,39 @@
+# XcodeGen (https://github.com/yonaskolb/XcodeGen) writes GCP-PDF.xcodeproj from this file: `xcodegen --spec ios/project.yml`.
+name: GCP-PDF
+options:
+  bundleIdPrefix: br.com.gestaoculturalpro
+  deploymentTarget:
+    iOS: "16.4"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    # Versions come from package.json (scripts/build-ios.mjs).
+    MARKETING_VERSION: "0.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    # No Apple account takes part in the build: whoever installs signs with their own.
+    CODE_SIGNING_ALLOWED: "NO"
+    CODE_SIGNING_REQUIRED: "NO"
+    CODE_SIGN_IDENTITY: ""
+targets:
+  GCP-PDF:
+    type: application
+    platform: iOS
+    sources:
+      - path: App
+      - path: build/content
+        type: folder
+        buildPhase: resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: br.com.gestaoculturalpro.pdf
+        PRODUCT_NAME: GCP-PDF
+        PRODUCT_MODULE_NAME: GcpPdf
+        INFOPLIST_FILE: App/Info.plist
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        SWIFT_OBJC_BRIDGING_HEADER: engine/include/gcp_engine.h
+        LIBRARY_SEARCH_PATHS: $(SRCROOT)/build/engine/$(PLATFORM_NAME)
+        OTHER_LDFLAGS: -lgcp_engine
+        SUPPORTS_MACCATALYST: "NO"
+        ENABLE_USER_SCRIPT_SANDBOXING: "YES"

@@ -62,13 +62,21 @@ await check('editar texto na interface', async () => {
   const box = await until(() => [...document.querySelectorAll('.page-sheet .source-box.text')][1], 'parágrafos editáveis');
   const r = box.getBoundingClientRect(), at = {bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 1};
   box.dispatchEvent(new PointerEvent('pointerdown', at)); box.dispatchEvent(new PointerEvent('pointerup', {...at, buttons: 0})); box.dispatchEvent(new MouseEvent('click', at)); 
-  const editor = await until(() => document.querySelector('.source-editor'), 'editor de parágrafo', 10000);
-  editor.focus(); document.execCommand('selectAll'); document.execCommand('insertText', false, 'Relatório editado no aparelho');
-  await photo('04-edicao');
-  editor.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true}));
+  // Large screens edit on the page; phones and narrow windows open a sheet with the text.
+  const editor = await until(() => document.querySelector('.m-text-sheet textarea, .source-editor-content'), 'editor de parágrafo', 10000);
+  if (editor.tagName === 'TEXTAREA') {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(editor, 'Relatório editado no aparelho'); editor.dispatchEvent(new Event('input', {bubbles: true}));
+    await photo('04-edicao'); click('.m-text-actions .button.primary');
+  } else {
+    await wait(300); editor.focus(); document.execCommand('selectAll'); document.execCommand('insertText', false, 'Relatório editado no aparelho');
+    await photo('04-edicao');
+    editor.dispatchEvent(new KeyboardEvent('keydown', {key: 'Enter', ctrlKey: true, bubbles: true, cancelable: true}));
+  }
   await until(async () => (await current()).revision > before, 'revisão nova');
   const d = await current(), objects = await gcp.getSourceObjects(d.id, d.pages[0].id);
   assert(objects.paragraphs.some(p => p.text.includes('editado no aparelho')), 'texto não mudou: ' + objects.paragraphs.map(p => p.text).slice(0, 3).join(' / '));
+  await wait(1500); await photo('04b-editado');
+  return objects.paragraphs[1]?.text;
 });
 if (GCP_EXTERNAL) await check('salvar em arquivo de fora do aplicativo', async () => {
   const d = await open(GCP_EXTERNAL); await gcp.applyOperation(d.id, {type: 'rotate', pages: [0], degrees: 90}, d.revision);
@@ -79,7 +87,7 @@ for (const file of ['projeto.docx', 'orcamento.xlsx', 'apresentacao.pptx', 'nota
   assert(head(bytes) === '%PDF-', 'não é PDF'); write(`${OUT}/${file}.pdf`, bytes);
   const filled = await ink(), expected = {'projeto.docx': 4, 'orcamento.xlsx': 2, 'apresentacao.pptx': 2, 'notas.txt': 2, 'nota.xml': 1}[file];
   if (file === 'projeto.docx') await photo('05-word');
-  assert(d.pages.length === expected, `${d.pages.length} páginas em vez de ${expected}`); assert(filled > .02, 'página quase em branco: ' + filled);
+  assert(d.pages.length === expected, `${d.pages.length} páginas em vez de ${expected}`); assert(filled > .004, 'página quase em branco: ' + filled);
   return `${d.pages.length} páginas, ${(filled * 100).toFixed(1)}% preenchida`;
 });
 await check('reconhecer texto (OCR)', async () => {

@@ -118,6 +118,7 @@ jobs:
           mkdir -p resumo
           for f in $(find evidencias -name '*.png' -not -path '*/saida/*'); do d=resumo/$(basename $(dirname $f)); mkdir -p $d; sips -Z 1100 -s format jpeg -s formatOptions 60 "$f" --out "$d/$(basename $f .png).jpg" > /dev/null; done
           for f in $(find evidencias -path '*/saida/*' \( -name '*.docx.pdf' -o -name '*.xlsx.pdf' -o -name '*.pptx.pdf' -o -name '*.txt.pdf' -o -name '*.xml.pdf' -o -name 'ocr.pdf' \)); do d=resumo/$(basename $(dirname $(dirname $f))); mkdir -p $d; cp "$f" $d/; done
+          for n in 02-inicio 03-documento; do cp evidencias/iphone/$n.png resumo/iphone/ || true; cp evidencias/ipad/$n.png resumo/ipad/ || true; done
           tar -czf resumo.tgz resumo; ls -lh resumo.tgz
           echo INICIO-RESUMO; base64 -b 4000 -i resumo.tgz; echo FIM-RESUMO
       - uses: actions/upload-artifact@v4

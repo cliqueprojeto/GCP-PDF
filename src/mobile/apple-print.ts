@@ -41,7 +41,16 @@ export function pageBox(rules: Rule[], name = ''): PageBox {
 
 /** Runs in the page to be drawn, after fonts and images. Sheet n takes the area (n × width, 0, width, height), in CSS pixels. */
 function layOut(box: PageBox): {pages: number; width: number; height: number} {
-  const body = document.body, px = 96 / 72, look = getComputedStyle(body);
+  // WebKit cuts line heights to whole pixels: laid out four times larger, the cut is too small to move a line. The
+  // measures themselves are multiplied, because iPhone and iPad ignore CSS `zoom` in part of the text.
+  const zoom = 4, px = zoom * 96 / 72;
+  const larger = (css: string) => css.split(/(url\([^)]*\)|"[^"]*"|'[^']*')/).map((part, i) => i % 2 ? part : part.replace(/(^|[\s:,(+*/-])(\d*\.?\d+)(pt|px|mm|cm|in|pc)\b/g, (_, before: string, n: string, unit: string) => before + Number(n) * zoom + unit)).join('');
+  for (const style of document.querySelectorAll('style')) style.textContent = larger(style.textContent ?? '');
+  for (const element of document.querySelectorAll('[style]')) if (!element.closest('svg') || element.tagName.toLowerCase() === 'svg') element.setAttribute('style', larger(element.getAttribute('style')!));
+  // The engine's own defaults, given in pixels, come before the document's rules and so give way to them.
+  const defaults = document.createElement('style'); defaults.textContent = `html{font-size:${16 * zoom}px}body{margin:${8 * zoom}px}td,th{padding:${zoom}px}table{border-spacing:${2 * zoom}px}`; document.head.prepend(defaults);
+  for (const image of document.querySelectorAll('img')) if (!image.style.width && !image.style.height) image.style.width = image.naturalWidth * zoom + 'px';
+  const body = document.body, look = getComputedStyle(body);
   // On screen a "page" break does nothing: in this flow it is the next column.
   const turn = (style: CSSStyleDeclaration) => { for (const side of ['break-before', 'break-after']) if (/^(page|always|left|right)$/.test(style.getPropertyValue(side))) style.setProperty(side, 'column', style.getPropertyPriority(side)); };
   const rules = (list: CSSRuleList) => { for (const rule of list) { if ('style' in rule) turn(rule.style as CSSStyleDeclaration); if ('cssRules' in rule) rules(rule.cssRules as CSSRuleList); } };
@@ -65,26 +74,23 @@ function layOut(box: PageBox): {pages: number; width: number; height: number} {
   const plain = 'margin:0!important;padding:0!important;border:0!important;';
   document.documentElement.style.cssText += plain + '-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important;overflow:visible!important;';
   body.style.cssText += plain + 'width:auto!important;height:auto!important;';
-  // WebKit cuts line heights to whole pixels: laid out four times larger, the cut is too small to move a line.
-  const zoom = 4; body.style.setProperty('zoom', String(zoom), 'important');
   const width = (box.width - box.left - box.right) * px, height = (box.height - box.top - box.bottom) * px;
   const base = 'position:absolute;box-sizing:content-box;margin:0;padding:0;';
   // Content wider than the paper shrinks to fit, down to the limit Chromium uses.
   flow.style.cssText = base + `left:0;top:0;width:${width}px`;
-  const shrink = Math.min(1.5, Math.max(1, content.scrollWidth > width + 2 ? content.scrollWidth / width : 1));
+  const shrink = Math.min(1.5, Math.max(1, content.scrollWidth > width * 1.01 ? content.scrollWidth / width : 1));
   const w = width * shrink, h = height * shrink, left = box.left * px * shrink, top = box.top * px * shrink, paper = box.width * px * shrink;
   flow.style.cssText = base + `left:${left}px;top:${top}px;width:${w}px;height:${h}px;column-width:${w}px;column-count:1;column-gap:${paper - w}px;column-fill:auto`;
   // A mark at the very end says which sheet is the last.
   const end = document.createElement('i'); end.style.cssText = 'display:block;height:0'; content.append(end);
-  // (Engines differ on whether these rectangles come zoomed: the flow's own width tells.)
-  const start = flow.getBoundingClientRect(), unit = start.width / w;
+  const start = flow.getBoundingClientRect();
   const last = Math.max(end.getBoundingClientRect().left, ...[...content.getClientRects()].map(r => r.width || r.height ? r.left : start.left));
-  const pages = Math.max(1, Math.round((last - start.left) / unit / paper) + 1);
+  const pages = Math.max(1, Math.round((last - start.left) / paper) + 1);
   for (const element of fixed) for (let n = 0; n < pages; n++) {
     const sheet = document.createElement('div'); sheet.style.cssText = base + `z-index:-1;left:${left + n * paper}px;top:${top}px;width:${w}px;height:${h}px`;
     const copy = element.cloneNode(true) as HTMLElement; copy.style.position = 'absolute'; sheet.append(copy); body.append(sheet);
   }
-  return {pages, width: paper * zoom, height: box.height * px * shrink * zoom};
+  return {pages, width: paper, height: box.height * px * shrink};
 }
 export const layoutScript = (box: PageBox) => `JSON.stringify((${layOut.toString()})(${JSON.stringify(box)}))`;
 

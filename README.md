@@ -213,6 +213,8 @@ O mesmo GCP-PDF do computador, adaptado ao toque: barra superior, ferramentas po
 
 ## 🍎 iPhone e iPad
 
+<p align="center"><img src="docs/screenshots/ios/iphone-1.png" height="420" alt="Tela inicial no iPhone" /> <img src="docs/screenshots/ios/iphone-2.png" height="420" alt="Documento aberto no iPhone" /> <img src="docs/screenshots/ios/ipad-2.png" height="420" alt="Documento aberto no iPad" /></p>
+
 O mesmo GCP-PDF, com a mesma interface e os mesmos motores, em um aplicativo nativo em Swift: abre e salva pelo app **Arquivos** e pelo **iCloud Drive**, recebe documentos por "Abrir com", **digitaliza com a câmera** recortando a folha, imprime, compartilha e guarda as chaves no Keychain. Serve também para dar sobrevida a aparelhos antigos: basta iOS ou iPadOS 16.4.
 
 - **Instalação sem conta de desenvolvedor**: cada pessoa instala com o próprio Apple ID gratuito. [Passo a passo com links diretos](docs/instalar-iphone-ipad.md).

@@ -36,7 +36,7 @@ const current = async () => { const w = await workspace(); return w.documents.fi
 const stem = path => path.split('/').pop().replace(/\.\w+$/, '');
 const open = async path => { await gcp.openFiles([path]); return until(async () => { const d = await current(); return d && stem(d.name) === stem(path) && d; }, 'documento aberto'); };
 // How much of a page has something on it: a conversion that yields blank pages is a failure.
-const ink = async () => { const canvas = await until(() => document.querySelector('.page-sheet:not(.loading) canvas'), 'página na tela'); await wait(800); const c = document.createElement('canvas'); c.width = 200; c.height = 280; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 200, 280); x.drawImage(canvas, 0, 0, 200, 280); const d = x.getImageData(0, 0, 200, 280).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] < 215 || d[i + 1] < 215) n++; return n / 56000; };
+const ink = async (from = 0) => { const canvas = await until(() => document.querySelector('.page-sheet:not(.loading) canvas'), 'página na tela'); await wait(800); const c = document.createElement('canvas'); c.width = 200; c.height = 280; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 200, 280); x.drawImage(canvas, 0, 0, 200, 280); const d = x.getImageData(0, from, 200, 280 - from).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] < 215 || d[i + 1] < 215) n++; return n / 56000; };
 const click = (selector, text) => { const el = [...document.querySelectorAll(selector)].find(e => !text || e.textContent.includes(text)); if (!el) throw new Error(`não encontrado: ${selector} ${text ?? ''}`); el.click(); return el; };
 const head = bytes => new TextDecoder('latin1').decode(bytes.subarray(0, 5));
 const quick = GCP_MODE === 'rapido';
@@ -55,7 +55,7 @@ await check('worker do PDF.js', async () => {
 });
 await check('primeira tela com permissões', async () => { await until(() => document.querySelector('.modal-backdrop .button.primary'), 'primeira janela', 15000); await photo('00-tema'); if (!document.querySelector('.permission-list')) click('.modal-backdrop .button.primary'); await until(() => document.querySelector('.permission-list'), 'janela de permissões', 15000); assert(document.querySelectorAll('.modal-backdrop').length === 1, 'janelas empilhadas'); const n = document.querySelectorAll('.permission-list li').length; await photo('01-permissoes'); click('.modal-footer .button.primary'); await until(() => !document.querySelector('.modal-backdrop'), 'janela fechada', 5000); return n + ' itens'; });
 await photo('02-inicio');
-await check('abrir PDF', async () => { const d = await open(`${DOCS}/relatorio-cultural.pdf`); await until(() => document.querySelector('.page-sheet:not(.loading) canvas'), 'página na tela'); await photo('03-documento'); return d.name; });
+await check('abrir PDF', async () => { const d = await open(`${DOCS}/relatorio-cultural.pdf`); const letters = await ink(30); await photo('03-documento'); assert(letters > .002, 'as letras da página não apareceram: ' + letters); return d.name; });
 await check('editar texto na interface', async () => {
   const before = (await current()).revision;
   click('.ribbon-tabs button', 'Editar');

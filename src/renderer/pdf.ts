@@ -10,6 +10,10 @@ pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 if (location.protocol === "gcp-pdf:") (pdfjs.PDFWorker as unknown as { _isSameOrigin: () => boolean })._isSameOrigin = () => true;
 export { pdfjs };
 
+// Before iOS/iPadOS 18 (the first with view transitions) canvas text in a PDF's own fonts can come out blank: there the
+// letters are drawn as outlines, which look the same.
+export const drawing = location.protocol === "gcp-pdf:" && !("startViewTransition" in document) ? { disableFontFace: true } : {};
+
 /** Source PDFs are immutable, so each one is fetched and parsed once per window. */
 const documents = new Map<string, Promise<PDFDocumentProxy>>();
 const pages = new Map<string, Promise<PDFPageProxy>>();
@@ -21,6 +25,7 @@ export function loadBase(id: string): Promise<PDFDocumentProxy> {
       (bytes) =>
         pdfjs.getDocument({
           data: bytes,
+          ...drawing,
           cMapUrl: new URL("./pdfjs/cmaps/", document.baseURI).href,
           cMapPacked: true,
           standardFontDataUrl: new URL("./pdfjs/standard_fonts/", document.baseURI).href,

@@ -53,6 +53,7 @@ const report = await launch(page, quick ? 1200 : 1800, {GCP_TEST_OPEN: outside})
 const seen = report.results ? report : JSON.parse(report.andamento?.startsWith('{') ? report.andamento : '{"results":[]}');
 for (const r of seen.results) line(`${r.name} (${(r.ms / 1000).toFixed(1)} s)`, r.ok, r.detail);
 if (report.fatal) line('roteiro', false, report.fatal);
+if (existsSync(join(output, 'resultado.json.tempos'))) console.log(readFileSync(join(output, 'resultado.json.tempos'), 'utf8').trim().split('\n').map(l => '  ' + l).slice(0, 400).join('\n'));
 for (const error of new Set(seen.errors ?? [])) if (/^(error|warn): /.test(error)) console.log('  ' + error); else line('erro na página', false, error);
 line('arquivo externo gravado no lugar', createHash('sha256').update(readFileSync(outside)).digest('hex') !== before, `${statSync(outside).size} bytes`);
 if (existsSync(saida)) cpSync(saida, join(output, 'saida'), {recursive: true});

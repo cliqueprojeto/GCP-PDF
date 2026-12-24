@@ -13,6 +13,8 @@ final class HtmlPdf: NSObject, WKNavigationDelegate {
     private var queue: [Job] = []
     private var view: WKWebView?
     private var turn = 0
+    private var started = false
+    private var retries = 0
     init(host: UIView) { self.host = host }
 
     func render(_ job: Job) { queue.append(job); if view == nil { next() } }
@@ -21,6 +23,8 @@ final class HtmlPdf: NSObject, WKNavigationDelegate {
         guard let job = queue.first else { return }
         turn += 1
         let current = turn
+        started = false
+        SelfTest.note("conversão: início \(job.path)")
         let configuration = WKWebViewConfiguration()
         configuration.setURLSchemeHandler(ContentScheme.shared, forURLScheme: ContentScheme.scheme)
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
@@ -35,22 +39,40 @@ final class HtmlPdf: NSObject, WKNavigationDelegate {
         host?.insertSubview(view, at: 0)
         let path = job.path.split(separator: "/").map { $0.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "" }.joined(separator: "/")
         view.load(URLRequest(url: URL(string: "\(ContentScheme.scheme)://localhost/__fs/\(path)")!))
+        // The system sometimes takes long to give the page a process, or never does: a fresh one starts at once.
+        if retries < 2 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
+                guard let self, self.turn == current, !self.started else { return }
+                SelfTest.note("conversão: a página não começou; de novo")
+                self.retries += 1
+                self.discard()
+                self.next()
+            }
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 180) { [weak self] in if self?.turn == current { self?.finish(FileError("A conversão excedeu o tempo limite.")) } }
     }
     private func finish(_ error: Error?) {
         guard view != nil else { return }
-        view?.navigationDelegate = nil
-        view?.removeFromSuperview()
-        view = nil
+        SelfTest.note("conversão: fim \(error?.localizedDescription ?? "")")
+        discard()
+        retries = 0
         turn += 1
         queue.removeFirst().done(error)
         next()
     }
 
+    private func discard() {
+        view?.navigationDelegate = nil
+        view?.stopLoading()
+        view?.removeFromSuperview()
+        view = nil
+    }
+
+    func webView(_ view: WKWebView, didCommit navigation: WKNavigation!) { started = true; SelfTest.note("conversão: página recebida") }
     func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         decisionHandler(action.request.url?.scheme == ContentScheme.scheme && action.navigationType == .other ? .allow : .cancel)
     }
-    func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) { wait(view, 0) }
+    func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) { SelfTest.note("conversão: página carregada"); wait(view, 0) }
     func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { finish(error) }
     func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { finish(error) }
     func webViewWebContentProcessDidTerminate(_ view: WKWebView) { finish(FileError("O sistema interrompeu a conversão por falta de memória.")) }
@@ -65,11 +87,13 @@ final class HtmlPdf: NSObject, WKNavigationDelegate {
     }
     private func print(_ view: WKWebView) {
         guard view === self.view, let job = queue.first else { return }
+        SelfTest.note("conversão: fontes prontas")
         view.evaluateJavaScript(job.script) { [weak self] value, error in
             guard let self, view === self.view else { return }
             guard let text = value as? String, let sheets = try? JSONDecoder().decode(Sheets.self, from: Data(text.utf8)), sheets.pages > 0 else {
                 self.finish(error ?? FileError("O sistema não conseguiu montar as páginas.")); return
             }
+            SelfTest.note("conversão: \(sheets.pages) folhas")
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { self.draw(view, sheets, into: PDFDocument()) }
         }
     }

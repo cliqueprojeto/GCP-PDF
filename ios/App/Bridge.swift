@@ -59,7 +59,7 @@ final class Bridge: NSObject {
         func callAsFunction(_ value: Any?) { deliver(["type": "resolve", "id": id, "ok": true, "v": value ?? NSNull()]) }
         func fail(_ error: Error) { deliver(["type": "resolve", "id": id, "ok": false, "e": error.localizedDescription]) }
         func attempt(_ body: () throws -> Any?) { do { let value = try body(); self(value) } catch { fail(error) } }
-        private func deliver(_ message: [String: Any]) { DispatchQueue.main.async { if bridge.generation == generation { bridge.send(message) } } }
+        private func deliver(_ message: [String: Any]) { SelfTest.note("resposta \(id)"); DispatchQueue.main.async { if bridge.generation == generation { bridge.send(message) } } }
     }
 
     // MARK: synchronous calls
@@ -75,7 +75,9 @@ final class Bridge: NSObject {
         func number(_ n: Int) throws -> NSNumber { guard n < args.count, let value = args[n] as? NSNumber else { throw FileError("EINVAL: \(method)") }; return value }
         func flag(_ n: Int) -> Bool { n < args.count && (args[n] as? NSNumber)?.boolValue == true }
         switch method {
-        case "info": return info()
+        case "info":
+            if let step = args.first as? String { SelfTest.note(step) }
+            return info()
         case "ready": controller.markReady(); return nil
         case "chrome": controller.setChrome(dark: flag(0)); return nil
         case "fullscreen": controller.setImmersive(flag(0)); return nil
@@ -100,6 +102,7 @@ final class Bridge: NSObject {
         case "fsEnd": try files.endWrite(number(0).intValue, abort: flag(1)); return nil
         case "procStart":
             let list = try JSONSerialization.jsonObject(with: Data(text(2).utf8)) as? [String] ?? []
+            SelfTest.note("motor \(list.first ?? "")")
             try Engine.shared.start(number(0).intValue, command: text(1), args: list); return nil
         case "procWrite": try Engine.shared.write(number(0).intValue, text(1)); return nil
         case "procEnd": try Engine.shared.close(number(0).intValue); return nil
@@ -126,6 +129,7 @@ final class Bridge: NSObject {
     func request(_ id: Int, _ method: String, _ input: [String: Any]) {
         let reply = Reply(bridge: self, id: id, generation: generation)
         let text = { (key: String) in input[key] as? String ?? "" }
+        SelfTest.note("pedido \(id) \(method)")
         switch method {
         case "open": openDocuments(input, reply)
         case "save": saveDocument(name: text("name"), reply)

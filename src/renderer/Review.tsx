@@ -4,7 +4,7 @@ import { FileCog, GitCompareArrows, LoaderCircle, FolderOpen, X, ChevronUp, Chev
 import type { DocumentInfo, DocumentMetadata, DocumentStats, PageRef, PdfOperation } from "../shared/types";
 import { Modal } from "./Dialogs";
 import { PageThumb } from "./Viewer";
-import { drawing, loadPage, pdfjs } from "./pdf";
+import { loadPage, pdfjs } from "./pdf";
 import type {PDFDocumentProxy} from "pdfjs-dist";
 
 const bytes = (n: number) => (n >= 1048576 ? `${(n / 1048576).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} MB` : `${Math.max(1, Math.round(n / 1024)).toLocaleString("pt-BR")} KB`);
@@ -194,7 +194,7 @@ export function CompareView({ documents, first, onClose, onOpen }: { documents: 
     setPair(null);setBusy(true); setError(""); setResult(null); setFocus(0);
     void (async () => {
       const raw=await Promise.all([window.gcp.getComparisonPdf(a.id),window.gcp.getComparisonPdf(b.id)]);
-      const docs=await Promise.all(raw.map(data=>pdfjs.getDocument({data,...drawing}).promise));owned=docs;const [pa,pb]=docs as [PDFDocumentProxy,PDFDocumentProxy];if(!alive){await Promise.all(docs.map(d=>d.loadingTask.destroy()));return;}setPair([pa,pb]);
+      const docs=await Promise.all(raw.map(data=>pdfjs.getDocument({data}).promise));owned=docs;const [pa,pb]=docs as [PDFDocumentProxy,PDFDocumentProxy];if(!alive){await Promise.all(docs.map(d=>d.loadingTask.destroy()));return;}setPair([pa,pb]);
       const [wa, wb] = await Promise.all([documentWords(pa), documentWords(pb)]);
       await new Promise((r) => setTimeout(r, 0));
       const changes = changesOf(wa, wb);

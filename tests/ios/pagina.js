@@ -10,6 +10,7 @@ addEventListener('gcp-mobile-error', e => errors.push('app: ' + e.detail));
 const until = async (test, label, ms = 150000) => { const end = Date.now() + ms; for (;;) { const v = await test(); if (v) return v; if (Date.now() > end) throw new Error('tempo esgotado: ' + label); await wait(100); } };
 const check = async (name, body, ms = 240000) => {
   const start = Date.now();
+  native('info', 'etapa ' + name);
   try { const detail = await Promise.race([body(), wait(ms).then(() => { throw new Error('tempo esgotado'); })]); results.push({name, ok: true, ms: Date.now() - start, detail}); }
   catch (e) { results.push({name, ok: false, ms: Date.now() - start, detail: String(e?.message ?? e) + ' [' + document.body.innerText.replace(/\s+/g, ' ').slice(0, 200) + '] ' + String(e?.stack ?? '').split('\n').slice(0, 3).join(' | ')}); }
   write(OUT + '/andamento.json', new TextEncoder().encode(JSON.stringify({results, errors})));

@@ -13,6 +13,15 @@ if (typeof AbortSignal === 'function') AbortSignal.any ??= signals => {
   }
   return controller.signal;
 };
+// PDF.js builds each font's data with this; without it (Safari before 17.4) every letter of a PDF is silently left out.
+// Unlike the real one, the original buffer stays usable.
+for (const name of ['transfer', 'transferToFixedLength']) if (!ArrayBuffer.prototype[name]) Object.defineProperty(ArrayBuffer.prototype, name, {
+  value(length = this.byteLength) {
+    const copy = new Uint8Array(length);
+    copy.set(new Uint8Array(this, 0, Math.min(length, this.byteLength)));
+    return copy.buffer;
+  }, writable: true, configurable: true,
+});
 // Reading a stream with "for await", which PDF.js uses to extract text: missing in every version so far.
 if (typeof ReadableStream === 'function' && !ReadableStream.prototype[Symbol.asyncIterator]) {
   const values = async function* (options) {

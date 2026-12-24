@@ -1,3 +1,4 @@
+import './polyfills.js';
 import {Buffer} from 'buffer';
 import {fromBase64, hasNative, nativeInfo, request, toBase64} from './native';
 
@@ -20,12 +21,6 @@ g.process = {
 
 /** Like the desktop (Node's fetch), calls to AI providers and GitHub are not bound by browser CORS rules: they go
  * through the system's HTTP client. Requests to the app's own origin stay in the WebView. */
-// Safari 16 and 17 (iPads and iPhones that no longer get new systems) lack it; everything else is there.
-(Promise as unknown as {withResolvers?: unknown}).withResolvers ??= function <T>(this: PromiseConstructor) {
-  let resolve!: (value: T) => void, reject!: (reason: unknown) => void;
-  const promise = new this<T>((a, b) => { resolve = a as (value: T) => void; reject = b; });
-  return {promise, resolve, reject};
-};
 const pageFetch = globalThis.fetch.bind(globalThis);
 async function bodyBytes(body: BodyInit | null | undefined): Promise<Uint8Array | null> {
   if (body == null) return null;

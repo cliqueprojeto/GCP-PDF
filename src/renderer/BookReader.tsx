@@ -361,7 +361,7 @@ export function BookReader({ token, onClose, onError }: { token: string; onClose
     const p = pageOfRect(rect); go(p, p >= pageRef.current ? 1 : -1);
     window.setTimeout(() => { const s = d.getSelection(); s?.removeAllRanges(); s?.addRange(r); }, prefs.duration + 30);
   }
-  useEffect(() => { const handler = (e: KeyboardEvent) => { if ((e.target as HTMLElement).closest("input,select,textarea,.modal-backdrop")) return; keys.current(e); }; window.addEventListener("keydown", handler); return () => window.removeEventListener("keydown", handler); }, []);
+  useEffect(() => { const handler = (e: KeyboardEvent) => { if ((e.target as Partial<HTMLElement>).closest?.("input,select,textarea,.modal-backdrop")) return; keys.current(e); }; window.addEventListener("keydown", handler); return () => window.removeEventListener("keydown", handler); }, []);
   // Wait for the scroll document to load before starting; the previous paged document has no vertical scroll.
   useEffect(() => {
     if (!auto || paged || loadedHtml.current !== html) return;

@@ -2,6 +2,7 @@ import {defineConfig} from 'vite';
 import react from '@vitejs/plugin-react';
 import {hoverMedia} from './scripts/hover-media.mjs';
 import {fileURLToPath} from 'node:url';
+import {readFileSync} from 'node:fs';
 
 /** The web layer of the Android and iPhone/iPad apps: the desktop interface and main process in one page, with
  * Node and Electron replaced by the adapters in src/mobile/shims. See scripts/mobile-content.mjs. */
@@ -12,7 +13,16 @@ export default defineConfig({
   root: 'src/mobile',
   base: './',
   publicDir: false,
-  plugins: [react()],
+  plugins: [react(), {
+    // The worker runs apart from the page: what the system's WebKit lacks is added there too.
+    name: 'worker-polyfills',
+    generateBundle(_options, bundle) {
+      if (!apple) return;
+      const worker = Object.values(bundle).find(file => /pdf\.worker.*\.mjs$/.test(file.fileName));
+      if (worker?.type !== 'asset') throw new Error('worker do PDF.js não encontrado no pacote');
+      worker.source = `${readFileSync(fileURLToPath(new URL('./src/mobile/polyfills.js', import.meta.url)), 'utf8')}\n${typeof worker.source === 'string' ? worker.source : Buffer.from(worker.source).toString('utf8')}`;
+    },
+  }],
   css: {postcss: {plugins: [hoverMedia()]}},
   define: {
     __dirname: JSON.stringify('/android_asset/app/dist/main'),

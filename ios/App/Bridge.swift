@@ -228,7 +228,7 @@ final class Bridge: NSObject {
         let number = { (key: String) in CGFloat((input[key] as? NSNumber)?.doubleValue ?? 0) }
         reply.checking {
             let job = HtmlPdf.Job(path: input["path"] as? String ?? "", output: try files.location(input["output"] as? String ?? ""), paper: CGSize(width: number("width"), height: number("height")),
-                                  margins: UIEdgeInsets(top: number("top"), left: number("left"), bottom: number("bottom"), right: number("right"))) { error in
+                                  script: input["script"] as? String ?? "") { error in
                 if let error { reply.fail(error) } else { reply(true) }
             }
             html.render(job)

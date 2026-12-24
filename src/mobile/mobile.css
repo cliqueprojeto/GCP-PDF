@@ -205,7 +205,9 @@
 .compact .home-footer { padding-bottom: 8px; text-align: center; }
 
 /* Books and comics: full-bleed readers above everything. */
-.compact .book-reader, .compact .comic-reader { padding-top: var(--safe-top); padding-bottom: var(--safe-bottom); }
+.compact .book-banner { flex-wrap: wrap; width: calc(100% - 24px); }
+.compact .book-banner > span { flex: 1 1 70%; }
+.mobile .book-reader, .mobile .comic-reader { padding-top: var(--safe-top); padding-bottom: var(--safe-bottom); }
 
 /* Quick actions (combine / convert) as a full-screen sheet */
 .m-quick { position: fixed; inset: 0; z-index: 90; background: #120a2a52; display: flex; align-items: flex-end; animation: m-fade .2s ease; }

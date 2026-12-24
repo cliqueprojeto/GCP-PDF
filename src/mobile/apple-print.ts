@@ -1,7 +1,8 @@
 /**
- * WebKit on iPhone and iPad does not read `@page` when an app prints a page to PDF: paper and margins are given
- * to the system by the app, once per job. This turns the documents the converters generate (Word, Excel,
- * PowerPoint, text, fiscal XML; see src/main/*-html.ts) into jobs with explicit measures, in points.
+ * WebKit on iPhone and iPad does not read `@page` when an app prints, and its print layout picks a scale of its own
+ * for each document. So the pages of the documents the converters generate (Word, Excel, PowerPoint, text, fiscal XML;
+ * see src/main/*-html.ts) are laid out here, at 96 px per inch like Chromium: the content flows through columns the
+ * size of the printable area, side by side, and the app draws each sheet as a vector PDF page (ios/App/HtmlPdf.swift).
  */
 export interface PageBox {width: number; height: number; top: number; right: number; bottom: number; left: number}
 export interface PrintJob {html: string; box: PageBox; /** Drawn over the first page alone, on the whole paper. */ firstPage?: string}
@@ -38,11 +39,73 @@ export function pageBox(rules: Rule[], name = ''): PageBox {
   return box;
 }
 
+/** Runs in the page to be drawn, after fonts and images. Sheet n takes the area (n × width, 0, width, height), in CSS pixels. */
+function layOut(box: PageBox): {pages: number; width: number; height: number} {
+  const body = document.body, px = 96 / 72, look = getComputedStyle(body);
+  // On screen a "page" break does nothing: in this flow it is the next column.
+  const turn = (style: CSSStyleDeclaration) => { for (const side of ['break-before', 'break-after']) if (/^(page|always|left|right)$/.test(style.getPropertyValue(side))) style.setProperty(side, 'column', style.getPropertyPriority(side)); };
+  const rules = (list: CSSRuleList) => { for (const rule of list) { if ('style' in rule) turn(rule.style as CSSStyleDeclaration); if ('cssRules' in rule) rules(rule.cssRules as CSSRuleList); } };
+  for (const sheet of document.styleSheets) try { rules(sheet.cssRules); } catch { /* a sheet from elsewhere has no breaks of ours */ }
+  const fixed = [...body.querySelectorAll<HTMLElement>('*')].filter(element => {
+    turn(element.style);
+    // WebKit breaks twice at an empty block (Word's page break): the break goes to the paragraph it opens, or to
+    // a line of its own when there is text before it.
+    if (element.style.breakAfter === 'column' && !element.hasChildNodes()) {
+      const parent = element.parentElement!;
+      if (parent !== body && parent.tagName !== 'SECTION' && parent.firstChild === element) { parent.style.breakBefore = 'column'; element.remove(); return false; }
+      element.style.breakAfter = 'auto'; element.style.breakBefore = 'column';
+    }
+    return getComputedStyle(element).position === 'fixed';
+  });
+  const flow = document.createElement('div'), content = document.createElement('div');
+  // The body's own spacing belongs to the content, once, and not to each sheet.
+  for (const side of ['Top', 'Right', 'Bottom', 'Left'] as const) content.style[`padding${side}`] = parseFloat(look[`margin${side}`]) + parseFloat(look[`padding${side}`]) + 'px';
+  content.append(...body.childNodes); flow.append(content); body.append(flow);
+  for (const element of fixed) element.remove();
+  const plain = 'margin:0!important;padding:0!important;border:0!important;';
+  document.documentElement.style.cssText += plain + '-webkit-text-size-adjust:100%!important;text-size-adjust:100%!important;overflow:visible!important;';
+  body.style.cssText += plain + 'width:auto!important;height:auto!important;';
+  // WebKit cuts line heights to whole pixels: laid out four times larger, the cut is too small to move a line.
+  const zoom = 4; body.style.setProperty('zoom', String(zoom), 'important');
+  const width = (box.width - box.left - box.right) * px, height = (box.height - box.top - box.bottom) * px;
+  const base = 'position:absolute;box-sizing:content-box;margin:0;padding:0;';
+  // Content wider than the paper shrinks to fit, down to the limit Chromium uses.
+  flow.style.cssText = base + `left:0;top:0;width:${width}px`;
+  const shrink = Math.min(1.5, Math.max(1, content.scrollWidth > width + 2 ? content.scrollWidth / width : 1));
+  const w = width * shrink, h = height * shrink, left = box.left * px * shrink, top = box.top * px * shrink, paper = box.width * px * shrink;
+  flow.style.cssText = base + `left:${left}px;top:${top}px;width:${w}px;height:${h}px;column-width:${w}px;column-count:1;column-gap:${paper - w}px;column-fill:auto`;
+  // A mark at the very end says which sheet is the last.
+  const end = document.createElement('i'); end.style.cssText = 'display:block;height:0'; content.append(end);
+  // (Engines differ on whether these rectangles come zoomed: the flow's own width tells.)
+  const start = flow.getBoundingClientRect(), unit = start.width / w;
+  const last = Math.max(end.getBoundingClientRect().left, ...[...content.getClientRects()].map(r => r.width || r.height ? r.left : start.left));
+  const pages = Math.max(1, Math.round((last - start.left) / unit / paper) + 1);
+  for (const element of fixed) for (let n = 0; n < pages; n++) {
+    const sheet = document.createElement('div'); sheet.style.cssText = base + `z-index:-1;left:${left + n * paper}px;top:${top}px;width:${w}px;height:${h}px`;
+    const copy = element.cloneNode(true) as HTMLElement; copy.style.position = 'absolute'; sheet.append(copy); body.append(sheet);
+  }
+  return {pages, width: paper * zoom, height: box.height * px * shrink * zoom};
+}
+export const layoutScript = (box: PageBox) => `JSON.stringify((${layOut.toString()})(${JSON.stringify(box)}))`;
+
+const PAINT = /^((?:\s*(?:q|Q|n|W\*?|\/\w+ (?:cs|gs|ri)|(?:-?[\d.]+\s+)+(?:cm|re))(?=\s))*\s*1 1 1 (?:sc|scn|rg)\s+)((?:-?[\d.]+\s+){4})re\s+f(?=\s|$)/;
+/** WebKit paints the paper white before anything else. Paper is not content: left there, it would cover what goes
+ * under or beneath the page (a header drawn over the body, a watermark behind the text). */
+export function clearPaper(stream: string, width: number, height: number): string {
+  // (It may paint more than once, one layer over the other.)
+  for (let found = PAINT.exec(stream); found; found = PAINT.exec(stream)) {
+    const [, , w = 0, h = 0] = found[2]!.trim().split(/\s+/).map(Number);
+    if (Math.abs(w) < width * .6 || Math.abs(h) < height * .6) break;
+    stream = found[1]! + stream.slice(found[0].length);
+  }
+  return stream;
+}
+
 export function printJobs(html: string): PrintJob[] {
   const rules = pageRules(html), page = new DOMParser().parseFromString(html, 'text/html');
   const named = (element: Element) => /(?:^|;)\s*page\s*:\s*([\w-]+)/.exec(element.getAttribute('style') ?? '')?.[1];
   const sections = [...page.body.children].filter(element => element.tagName === 'SECTION' && named(element));
-  const document = (body: string) => `<!doctype html><html lang="pt-BR"><head>${page.head.innerHTML}</head><body>${body}</body></html>`;
+  const document = (body: string) => `<!doctype html><html lang="pt-BR"><head><meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,shrink-to-fit=no">${page.head.innerHTML}</head><body>${body}</body></html>`;
   if (!sections.length) return [{html: document(page.body.innerHTML), box: pageBox(rules)}];
   return sections.map(section => {
     const name = named(section)!, box = pageBox(rules, name), alone = section.cloneNode(true) as HTMLElement;

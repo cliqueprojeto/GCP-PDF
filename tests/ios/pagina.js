@@ -33,7 +33,10 @@ port.postMessage = message => {
 const gcp = window.gcp, DOCS = '/gcp/files/teste';
 const workspace = () => gcp.getWorkspace();
 const current = async () => { const w = await workspace(); return w.documents.find(d => d.id === w.activeDocumentId); };
-const open = async path => { const before = (await workspace()).documents.length; await gcp.openFiles([path]); await until(async () => (await workspace()).documents.length > before, 'documento aberto'); return current(); };
+const stem = path => path.split('/').pop().replace(/\.\w+$/, '');
+const open = async path => { await gcp.openFiles([path]); return until(async () => { const d = await current(); return d && stem(d.name) === stem(path) && d; }, 'documento aberto'); };
+// How much of a page has something on it: a conversion that yields blank pages is a failure.
+const ink = async () => { const canvas = await until(() => document.querySelector('.page-sheet:not(.loading) canvas'), 'página na tela'); await wait(800); const c = document.createElement('canvas'); c.width = 200; c.height = 280; const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, 200, 280); x.drawImage(canvas, 0, 0, 200, 280); const d = x.getImageData(0, 0, 200, 280).data; let n = 0; for (let i = 0; i < d.length; i += 4) if (d[i] < 215 || d[i + 1] < 215) n++; return n / 56000; };
 const click = (selector, text) => { const el = [...document.querySelectorAll(selector)].find(e => !text || e.textContent.includes(text)); if (!el) throw new Error(`não encontrado: ${selector} ${text ?? ''}`); el.click(); return el; };
 const head = bytes => new TextDecoder('latin1').decode(bytes.subarray(0, 5));
 const quick = GCP_MODE === 'rapido';
@@ -50,7 +53,7 @@ await check('worker do PDF.js', async () => {
   const said = await new Promise(done => { worker.onmessage = e => done('mensagem ' + JSON.stringify(e.data).slice(0, 120)); worker.onerror = e => done(`erro ${e.message} ${e.filename}:${e.lineno}`); worker.postMessage({sourceName: 'main', targetName: 'worker', action: 'test', data: new Uint8Array(1)}); setTimeout(() => done('silêncio'), 30000); });
   worker.terminate(); assert(said.startsWith('mensagem'), said); return `${type} ${size} ${said}`;
 });
-await check('primeira tela com permissões', async () => { await until(() => document.querySelector('.permission-list'), 'janela de permissões', 15000); const n = document.querySelectorAll('.permission-list li').length; await photo('01-permissoes'); click('.modal-footer .button.primary'); return n + ' itens'; });
+await check('primeira tela com permissões', async () => { await until(() => document.querySelector('.modal-backdrop .button.primary'), 'primeira janela', 15000); await photo('00-tema'); if (!document.querySelector('.permission-list')) click('.modal-backdrop .button.primary'); await until(() => document.querySelector('.permission-list'), 'janela de permissões', 15000); assert(document.querySelectorAll('.modal-backdrop').length === 1, 'janelas empilhadas'); const n = document.querySelectorAll('.permission-list li').length; await photo('01-permissoes'); click('.modal-footer .button.primary'); await until(() => !document.querySelector('.modal-backdrop'), 'janela fechada', 5000); return n + ' itens'; });
 await photo('02-inicio');
 await check('abrir PDF', async () => { const d = await open(`${DOCS}/relatorio-cultural.pdf`); await until(() => document.querySelector('.page-sheet:not(.loading) canvas'), 'página na tela'); await photo('03-documento'); return d.name; });
 await check('editar texto na interface', async () => {
@@ -74,8 +77,10 @@ if (GCP_EXTERNAL) await check('salvar em arquivo de fora do aplicativo', async (
 for (const file of ['projeto.docx', 'orcamento.xlsx', 'apresentacao.pptx', 'notas.txt', 'nota.xml']) await check('converter ' + file, async () => {
   const d = await open(`${DOCS}/${file}`), bytes = await gcp.getComparisonPdf(d.id);
   assert(head(bytes) === '%PDF-', 'não é PDF'); write(`${OUT}/${file}.pdf`, bytes);
-  if (file === 'projeto.docx') { await until(() => document.querySelector('.page-sheet:not(.loading) canvas'), 'página na tela'); await photo('05-word'); }
-  return d.pages.length + ' páginas';
+  const filled = await ink(), expected = {'projeto.docx': 4, 'orcamento.xlsx': 2, 'apresentacao.pptx': 2, 'notas.txt': 2, 'nota.xml': 1}[file];
+  if (file === 'projeto.docx') await photo('05-word');
+  assert(d.pages.length === expected, `${d.pages.length} páginas em vez de ${expected}`); assert(filled > .02, 'página quase em branco: ' + filled);
+  return `${d.pages.length} páginas, ${(filled * 100).toFixed(1)}% preenchida`;
 });
 await check('reconhecer texto (OCR)', async () => {
   const d = await open(`${DOCS}/digitalizado.pdf`); await gcp.runOcr(d.id);
@@ -100,7 +105,7 @@ if (!quick) {
   await check('backup com senha', async () => { const path = await gcp.exportBackup({}, 'senha-segura-1'); assert(path, 'sem arquivo'); await gcp.importBackup({}, 'senha-segura-1', path); return path; });
   await check('dicionário', async () => { const r = await gcp.lookupSynonyms('cultura', 'pt'); assert(r.meanings.length, 'vazio'); return r.meanings[0].words.slice(0, 4).join(', '); });
   await check('imprimir (prévia)', async () => { const r = await gcp.printPreview(id, [0]); assert(r.length === 1, 'sem prévia'); });
-  await check('consulta de versão no GitHub', async () => JSON.stringify(await gcp.checkUpdates())?.slice(0, 200));
+  await check('consulta de versão no GitHub', async () => { try { return JSON.stringify(await gcp.checkUpdates())?.slice(0, 200) ?? 'sem novidade'; } catch (e) { if (errors.some(x => /limitou as consultas/.test(x))) return 'o GitHub respondeu, com limite de consultas para esta máquina'; throw e; } });
 }
 await check('livro EPUB', async () => { await gcp.openFiles([`${DOCS}/livro.epub`]); await until(() => document.querySelector('.book-reader'), 'leitor'); await photo('06-livro'); });
 await check('voltar com o gesto da borda', async () => { for (let i = 0; i < 4 && document.querySelector('.book-reader'); i++) { window.__gcpNative.receive(JSON.stringify({type: 'event', name: 'back', value: {}})); await wait(600); } assert(!document.querySelector('.book-reader'), 'o leitor não fechou'); });

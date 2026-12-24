@@ -121,7 +121,7 @@ export function ComicReader({ token, onClose, onError }: { token: string; onClos
     else if (e.key === "Home") goToPage(0); else if (e.key === "End") goToPage(count - 1);
     else if (e.key === "+" || e.key === "=") step(1); else if (e.key === "-") step(-1); else if (e.key === "0") { setZoom(1); setHand(false); }
   };
-  useEffect(() => { const handler = (e: KeyboardEvent) => { if ((e.target as HTMLElement).closest("input,select,textarea")) return; keys.current(e); }; window.addEventListener("keydown", handler); return () => window.removeEventListener("keydown", handler); }, []);
+  useEffect(() => { const handler = (e: KeyboardEvent) => { if ((e.target as Partial<HTMLElement>).closest?.("input,select,textarea")) return; keys.current(e); }; window.addEventListener("keydown", handler); return () => window.removeEventListener("keydown", handler); }, []);
   useEffect(() => {
     const node = stage.current; if (!node) return;
     const wheel = (e: WheelEvent) => { if (!e.ctrlKey) return; e.preventDefault(); zoomTo(zoom * (e.deltaY < 0 ? 1.12 : 1 / 1.12), { x: e.clientX, y: e.clientY }); };

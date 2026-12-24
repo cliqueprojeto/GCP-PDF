@@ -1,7 +1,7 @@
 import {Buffer} from 'buffer';
-import {PDFDocument} from 'pdf-lib';
+import {decodePDFRawStream, PDFArray, PDFDocument, PDFName, PDFRawStream} from 'pdf-lib';
 import {call, hasNative, isApple, nativeInfo, request} from '../native';
-import {printJobs, type PageBox} from '../apple-print';
+import {clearPaper, layoutScript, printJobs, type PageBox} from '../apple-print';
 import {readFile, writeFile, rm} from './fs-promises';
 import {basename, dirname, extname, join} from './path';
 import {fileURLToPath, pathToFileURL} from './url';
@@ -218,6 +218,25 @@ export function pageSize(html: string): {width: number; height: number} {
 const FONTS = '<link rel="stylesheet" href="/__fs/android_asset/app/fonts/fonts.css">';
 const withFonts = (html: string) => /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, m => m + FONTS) : FONTS + html;
 
+/** The sheets come drawn in the layout's own scale: this brings them to the paper's size, without the white WebKit
+ * paints under everything. */
+async function onPaper(bytes: Uint8Array, box: PageBox): Promise<Uint8Array> {
+  const pdf = await PDFDocument.load(bytes, {updateMetadata: false});
+  for (const page of pdf.getPages()) {
+    const {width, height} = page.getSize(), contents = page.node.Contents();
+    const first = contents instanceof PDFArray ? contents.lookup(0) : contents;
+    if (first instanceof PDFRawStream) {
+      const before = Buffer.from(decodePDFRawStream(first).decode()).toString('latin1'), after = clearPaper(before, width, height);
+      if (after !== before) {
+        const ref = pdf.context.register(pdf.context.flateStream(Uint8Array.from(Buffer.from(after, 'latin1'))));
+        if (contents instanceof PDFArray) contents.set(0, ref); else page.node.set(PDFName.of('Contents'), ref);
+      }
+    }
+    page.scale(box.width / width, box.height / height);
+  }
+  return pdf.save();
+}
+
 /** iPhone and iPad: WebKit prints one paper size and one set of margins per job, so a document whose sections
  * have their own pages is printed section by section and joined. */
 async function printApple(file: string, html: string): Promise<{bytes: Uint8Array; size: {width: number; height: number}}> {
@@ -225,7 +244,10 @@ async function printApple(file: string, html: string): Promise<{bytes: Uint8Arra
   const run = async (name: string, content: string, box: PageBox) => {
     const source = `${stem}.${name}.apple.html`, output = `${stem}.${name}.apple.pdf`;
     await writeFile(source, content);
-    try { await request('html-pdf', {path: source, output, ...box}); return new Uint8Array(await readFile(output)); }
+    try {
+      await request('html-pdf', {path: source, output, width: box.width, height: box.height, script: layoutScript(box)});
+      return await onPaper(new Uint8Array(await readFile(output)), box);
+    }
     finally { await rm(source, {force: true}).catch(() => {}); await rm(output, {force: true}).catch(() => {}); }
   };
   for (const [n, job] of jobs.entries()) parts.push({
@@ -267,8 +289,16 @@ async function htmlFileToPdf(file: string, options: {displayHeaderFooter?: boole
     .replace(/(<span[^>]*class=["'][^"']*\bdate\b[^"']*["'][^>]*>)\s*(<\/span>)/g, `$1${date}$2`)
     .replace(/(<span[^>]*class=["'][^"']*\btitle\b[^"']*["'][^>]*>)\s*(<\/span>)/g, `$1${title}$2`);
   const w = body.size.width / PT, h = body.size.height / PT;
-  const overlay = `<!doctype html><html><head><meta charset="utf-8"><style>@page{size:${w}pt ${h}pt;margin:0}html,body{margin:0;padding:0;background:transparent}.page{position:relative;width:${w}pt;height:${h}pt;overflow:hidden;break-after:page}.page:last-child{break-after:auto}</style></head><body>${
-    Array.from({length: total}, (_, i) => `<div class="page">${options.headerTemplate ? fill(options.headerTemplate, i + 1) : ''}${options.footerTemplate ? fill(options.footerTemplate, i + 1) : ''}</div>`).join('')}</body></html>`;
+  const sheets = Array.from({length: total}, (_, i) => `<div class="page">${options.headerTemplate ? fill(options.headerTemplate, i + 1) : ''}${options.footerTemplate ? fill(options.footerTemplate, i + 1) : ''}</div>`);
+  // On iPhone and iPad each run of pages of one size is a job of its own, so a landscape page gets a landscape header.
+  const groups: {w: number; h: number; html: string}[] = [];
+  if (isApple()) sheets.forEach((sheet, i) => {
+    const {width, height} = pages[i]!.getSize(), group = groups.at(-1);
+    if (group && Math.abs(group.w - width) < .5 && Math.abs(group.h - height) < .5) group.html += sheet; else groups.push({w: width, h: height, html: sheet});
+  });
+  const styles = groups.map((g, i) => `@page g${i}{size:${g.w}pt ${g.h}pt;margin:0}.g${i} .page{width:${g.w}pt;height:${g.h}pt}`).join('');
+  const overlay = `<!doctype html><html><head><meta charset="utf-8"><style>@page{size:${w}pt ${h}pt;margin:0}html,body{margin:0;padding:0;background:transparent}.page{position:relative;width:${w}pt;height:${h}pt;overflow:hidden;break-after:page}.page:last-child{break-after:auto}${styles}</style></head><body>${
+    groups.length ? groups.map((g, i) => `<section class="g${i}" style="page:g${i}">${g.html}</section>`).join('') : sheets.join('')}</body></html>`;
   const printed = await printHtml(file.replace(/(\.html?)?$/i, '.cabecalho.html'), overlay);
   const stamps = await pdf.embedPdf(printed.bytes, Array.from({length: Math.min(total, (await PDFDocument.load(printed.bytes)).getPageCount())}, (_, i) => i));
   stamps.forEach((stamp, i) => { const page = pages[i]!; page.drawPage(stamp, {x: 0, y: page.getHeight() - stamp.height, width: stamp.width, height: stamp.height}); });

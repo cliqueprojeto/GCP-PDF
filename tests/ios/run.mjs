@@ -39,7 +39,7 @@ async function launch(source, seconds, env = {}) {
   const script = join(output, 'roteiro.js'), result = join(output, 'resultado.json');
   writeFileSync(script, source); rmSync(result, {force: true});
   extra = Object.fromEntries(Object.entries({GCP_TEST: script, GCP_TEST_RESULT: result, ...env}).map(([k, v]) => ['SIMCTL_CHILD_' + k, v]));
-  simctl('launch', '--terminate-running-process', found.udid, ID); extra = {};
+  simctl('launch', '--terminate-running-process', found.udid, ID, '-AppleLanguages', '(pt-BR)', '-AppleLocale', 'pt_BR'); extra = {};
   for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(250)) {
     if (existsSync(saida)) for (const mark of readdirSync(saida).filter(n => n.startsWith('foto-'))) { try { simctl('io', found.udid, 'screenshot', join(output, mark.slice(5) + '.png')); } catch (e) { console.log(String(e)); } rmSync(join(saida, mark), {force: true}); }
     if (existsSync(result)) { await sleep(100); return JSON.parse(readFileSync(result, 'utf8')); }

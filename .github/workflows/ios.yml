@@ -56,7 +56,7 @@ jobs:
   app:
     name: Aplicativo
     needs: content
-    runs-on: macos-26
+    runs-on: macos-15
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
@@ -83,6 +83,8 @@ jobs:
           bash scripts/build-ios-engine.sh
       - name: Aplicativo para o aparelho (sem assinatura) e para o simulador
         run: |
+          # O Xcode mais novo da máquina: as telas do sistema saem com a aparência atual.
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
           xcodebuild -version
           node scripts/build-ios.mjs --app
           node scripts/build-ios.mjs --app --simulator
@@ -105,7 +107,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: macos-26, device: iPhone 17 Pro, name: iphone, options: ''}
+          - {os: macos-15, device: iPhone 1, name: iphone, options: ''}
           - {os: macos-15, device: iPad Pro 13, name: ipad, options: --quick}
           - {os: macos-15, device: iPad (9th generation), name: ipad-antigo, options: --quick --ios=16.4, runtime: '16.4'}
     runs-on: ${{ matrix.os }}

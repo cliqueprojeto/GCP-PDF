@@ -5,6 +5,9 @@ import "pdfjs-dist/web/pdf_viewer.css";
 import type { PDFDocumentProxy, PDFPageProxy } from "pdfjs-dist";
 import type { PageRef, Rect } from "../shared/types";
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
+// The iPhone/iPad app has an address of its own (gcp-pdf://localhost), whose origin JavaScript reports as "null":
+// PDF.js would take its worker for one from another site and wrap it in a blob that WebKit never starts.
+if (location.protocol === "gcp-pdf:") (pdfjs.PDFWorker as unknown as { _isSameOrigin: () => boolean })._isSameOrigin = () => true;
 export { pdfjs };
 
 /** Source PDFs are immutable, so each one is fetched and parsed once per window. */

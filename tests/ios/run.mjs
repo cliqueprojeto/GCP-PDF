@@ -35,8 +35,10 @@ const outside = join(output, 'documento-externo.pdf');
 copyFileSync(join(fixtures, 'relatorio-cultural.pdf'), outside);
 const before = createHash('sha256').update(readFileSync(outside)).digest('hex');
 
+let runs = 0;
 async function launch(source, seconds, done = () => false, env = {}) {
-  const script = join(output, 'roteiro.js'), result = join(output, 'resultado.json');
+  // Its own answer file each time: an app being closed may still write that its page went away.
+  const script = join(output, 'roteiro.js'), result = join(output, runs++ ? `resultado-${runs}.json` : 'resultado.json');
   writeFileSync(script, source); rmSync(result, {force: true});
   extra = Object.fromEntries(Object.entries({GCP_TEST: script, GCP_TEST_RESULT: result, ...env}).map(([k, v]) => ['SIMCTL_CHILD_' + k, v]));
   simctl('launch', '--terminate-running-process', found.udid, ID, '-AppleLanguages', '(pt-BR)', '-AppleLocale', 'pt_BR'); extra = {};

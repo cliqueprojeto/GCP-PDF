@@ -10,7 +10,7 @@ final class Pictures: NSObject, VNDocumentCameraViewControllerDelegate, PHPicker
     private struct Job { let folder: String, color: String, maxSide: CGFloat, done: (Result<Int, Error>) -> Void }
     private unowned let controller: WebViewController
     private var job: Job?
-    private let context = CIContext()
+    nonisolated private let context = CIContext()
     init(controller: WebViewController) { self.controller = controller }
 
     func capture(_ input: [String: Any], _ done: @escaping (Result<Int, Error>) -> Void) {
@@ -43,7 +43,7 @@ final class Pictures: NSObject, VNDocumentCameraViewControllerDelegate, PHPicker
         controller.top.present(screen, animated: true)
         screen.presentationController?.delegate = self
     }
-    private func finish(_ result: Result<Int, Error>) { DispatchQueue.main.async { let done = self.job?.done; self.job = nil; done?(result) } }
+    nonisolated private func finish(_ result: Result<Int, Error>) { DispatchQueue.main.async { let done = self.job?.done; self.job = nil; done?(result) } }
     func presentationControllerDidDismiss(_ presentation: UIPresentationController) { finish(.success(0)) }
 
     // MARK: document camera
@@ -81,7 +81,7 @@ final class Pictures: NSObject, VNDocumentCameraViewControllerDelegate, PHPicker
         }
     }
 
-    private func write(_ image: UIImage, _ page: Int, _ job: Job) throws {
+    nonisolated private func write(_ image: UIImage, _ page: Int, _ job: Job) throws {
         let pixels = CGSize(width: image.size.width * image.scale, height: image.size.height * image.scale), scale = min(1, job.maxSide / max(pixels.width, pixels.height, 1))
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1

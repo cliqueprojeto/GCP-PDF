@@ -11,9 +11,17 @@ const ID = 'br.com.gestaoculturalpro.pdf', simctl = (...args) => execFileSync('x
 let extra = {}, failed = false;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 mkdirSync(output, {recursive: true});
+// --ios=16.4: an iPad with that older system, as the ones that no longer get new versions.
+const old = process.argv.find(a => a.startsWith('--ios='))?.slice(6);
+if (old) {
+  const runtime = JSON.parse(simctl('list', 'runtimes', '-j')).runtimes.find(r => r.isAvailable && r.name.includes('iOS') && r.version.startsWith(old));
+  if (!runtime) throw new Error(`Sem o iOS ${old} neste computador.`);
+  const type = JSON.parse(simctl('list', 'devicetypes', '-j')).devicetypes.find(t => t.name === device);
+  simctl('create', 'GCP antigo', type.identifier, runtime.identifier);
+}
 const list = JSON.parse(simctl('list', 'devices', 'available', '-j')).devices;
 const all = Object.entries(list).filter(([runtime]) => runtime.includes('iOS')).sort(([a], [b]) => b.localeCompare(a, undefined, {numeric: true})).flatMap(([runtime, devices]) => devices.map(d => ({...d, runtime})));
-const found = all.find(d => d.name.includes(device));
+const found = all.find(d => d.name.includes(old ? 'GCP antigo' : device));
 if (!found) throw new Error(`Sem simulador ${device}: ${all.map(d => d.name).join(', ')}`);
 console.log(`${found.name} · ${found.runtime.split('.').pop()}`);
 if (found.state !== 'Booted') simctl('boot', found.udid);

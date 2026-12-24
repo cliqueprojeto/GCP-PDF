@@ -105,9 +105,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: macos-26, device: iPhone 17 Pro, options: ''}
-          - {os: macos-26, device: iPad Pro 13, options: --quick}
-          - {os: macos-14, device: iPad, options: --quick}
+          - {os: macos-26, device: iPhone 17 Pro, name: iphone, options: ''}
+          - {os: macos-26, device: iPad Pro 13, name: ipad, options: --quick}
+          - {os: macos-15, device: iPad (9th generation), name: ipad-antigo, options: --quick --ios=16.4, runtime: '16.4'}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     steps:
@@ -126,11 +126,15 @@ jobs:
         with:
           name: simulador
       - run: tar -xf conteudo.tar && mkdir -p sim && tar -xf simulador.tar -C sim
+      # O sistema mais antigo que o aplicativo aceita, para os aparelhos que não recebem mais versões novas.
+      - name: Simulador do iOS ${{ matrix.runtime }}
+        if: matrix.runtime
+        run: xcodebuild -downloadPlatform iOS -buildVersion ${{ matrix.runtime }} -architectureVariant universal || xcodebuild -downloadPlatform iOS -buildVersion ${{ matrix.runtime }} || (xcodebuild -version; xcrun simctl list runtimes; exit 1)
       - run: node tests/ios/run.mjs sim/GCP-PDF.app testes-ios evidencias "${{ matrix.device }}" ${{ matrix.options }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: evidencias-${{ matrix.os }}-${{ matrix.device }}
+          name: evidencias-${{ matrix.name }}
           path: evidencias
           retention-days: 5
   publish:

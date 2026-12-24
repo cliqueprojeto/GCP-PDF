@@ -54,10 +54,12 @@ jobs:
           path: conteudo.tar
           retention-days: 3
   app:
-    name: Aplicativo
+    name: Aplicativo e testes no simulador
     needs: content
     runs-on: macos-15
-    timeout-minutes: 90
+    timeout-minutes: 120
+    env:
+      APP: ios/build/xcode/Build/Products/Debug-iphonesimulator/GCP-PDF.app
     steps:
       - uses: actions/checkout@v4
         with:
@@ -65,6 +67,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
+          cache: npm
       - uses: actions/download-artifact@v4
         with:
           name: conteudo-ios
@@ -89,59 +92,34 @@ jobs:
           node scripts/build-ios.mjs --app
           node scripts/build-ios.mjs --app --simulator
           node scripts/ios-source.mjs
-          tar -cf simulador.tar -C ios/build/xcode/Build/Products/Debug-iphonesimulator GCP-PDF.app
       - uses: actions/upload-artifact@v4
         with:
           name: ipa
           path: release/ios
           retention-days: 7
-      - uses: actions/upload-artifact@v4
-        with:
-          name: simulador
-          path: simulador.tar
-          retention-days: 3
-  test:
-    name: ${{ matrix.device }} (${{ matrix.os }})
-    needs: app
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - {os: macos-15, device: iPhone 1, name: iphone, options: ''}
-          - {os: macos-15, device: iPad Pro 13, name: ipad, options: --quick}
-          - {os: macos-15, device: iPad (9th generation), name: ipad-antigo, options: --quick --ios=16.4, runtime: '16.4'}
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          ref: ${{ inputs.ref || inputs.release_tag }}
-      - uses: actions/setup-node@v4
-        with:
-          node-version-file: .nvmrc
-          cache: npm
+      # Tudo na mesma máquina: as de macOS são poucas e a fila entre um job e outro pode passar do limite.
       - run: npm ci --ignore-scripts
-      - uses: actions/download-artifact@v4
-        with:
-          name: conteudo-ios
-      - uses: actions/download-artifact@v4
-        with:
-          name: simulador
-      - run: tar -xf conteudo.tar && mkdir -p sim && tar -xf simulador.tar -C sim
+      - name: Testar no iPhone
+        id: iphone
+        run: node tests/ios/run.mjs "$APP" testes-ios evidencias/iphone "iPhone 1"
+      - name: Testar no iPad
+        if: always() && steps.iphone.outcome != 'skipped'
+        run: node tests/ios/run.mjs "$APP" testes-ios evidencias/ipad "iPad Pro 13" --quick
       # O sistema mais antigo que o aplicativo aceita, para os aparelhos que não recebem mais versões novas.
-      - name: Simulador do iOS ${{ matrix.runtime }}
-        if: matrix.runtime
-        run: xcodebuild -downloadPlatform iOS -buildVersion ${{ matrix.runtime }} -architectureVariant universal || xcodebuild -downloadPlatform iOS -buildVersion ${{ matrix.runtime }} || (xcodebuild -version; xcrun simctl list runtimes; exit 1)
-      - run: node tests/ios/run.mjs sim/GCP-PDF.app testes-ios evidencias "${{ matrix.device }}" ${{ matrix.options }}
+      - name: Testar no iPad com iPadOS 16.4
+        if: always() && steps.iphone.outcome != 'skipped'
+        run: |
+          xcodebuild -downloadPlatform iOS -buildVersion 16.4 -architectureVariant universal || xcodebuild -downloadPlatform iOS -buildVersion 16.4
+          node tests/ios/run.mjs "$APP" testes-ios evidencias/ipad-antigo "iPad (9th generation)" --quick --ios=16.4
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: evidencias-${{ matrix.name }}
+          name: evidencias
           path: evidencias
           retention-days: 5
   publish:
     name: Anexar à release
-    needs: test
+    needs: app
     if: inputs.release_tag != ''
     runs-on: ubuntu-24.04
     permissions:

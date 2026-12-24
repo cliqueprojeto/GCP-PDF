@@ -106,7 +106,7 @@ jobs:
       matrix:
         include:
           - {os: macos-26, device: iPhone 17 Pro, name: iphone, options: ''}
-          - {os: macos-26, device: iPad Pro 13, name: ipad, options: --quick}
+          - {os: macos-15, device: iPad Pro 13, name: ipad, options: --quick}
           - {os: macos-15, device: iPad (9th generation), name: ipad-antigo, options: --quick --ios=16.4, runtime: '16.4'}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45

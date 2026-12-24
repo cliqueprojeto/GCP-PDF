@@ -62,6 +62,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         Content.shared.confirmStart()
         applyInsets()
         if updateRequested { updateRequested = false; bridge.emit("update", [:]) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.bridge.prepareConversions() }
         SelfTest.run(in: self)
     }
 

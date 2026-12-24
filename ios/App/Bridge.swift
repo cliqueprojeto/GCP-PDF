@@ -25,6 +25,8 @@ final class Bridge: NSObject {
     private unowned let controller: WebViewController
     private let files = FileStore.shared
     private lazy var html = HtmlPdf(host: controller.view)
+    /// Leaves the page that converts Word, Excel and PowerPoint ready before the first use.
+    func prepareConversions() { html.prepare() }
     private lazy var pictures = Pictures(controller: controller)
     /// Delegates of the system screens on display, kept until they answer.
     private var pickers: [ObjectIdentifier: Picker] = [:]

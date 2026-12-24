@@ -13,69 +13,73 @@ final class HtmlPdf: NSObject, WKNavigationDelegate {
     private var queue: [Job] = []
     private var view: WKWebView?
     private var turn = 0
-    private var started = false
-    private var retries = 0
-    init(host: UIView) { self.host = host }
+    private var busy = false
+    init(host: UIView) {
+        self.host = host
+        super.init()
+        NotificationCenter.default.addObserver(self, selector: #selector(memoryIsShort), name: UIApplication.didReceiveMemoryWarningNotification, object: nil)
+    }
 
-    func render(_ job: Job) { queue.append(job); if view == nil { next() } }
+    func render(_ job: Job) { queue.append(job); if !busy { next() } }
 
-    private func next() {
-        guard let job = queue.first else { return }
-        turn += 1
-        let current = turn
-        started = false
-        SelfTest.note("conversão: início \(job.path)")
+    /// The system can take many seconds to start a web page's process: one is started ahead and serves every job.
+    func prepare() { if view == nil { page().evaluateJavaScript("1", completionHandler: nil) } }
+
+    private func page() -> WKWebView {
+        if let view { return view }
         let configuration = WKWebViewConfiguration()
         configuration.setURLSchemeHandler(ContentScheme.shared, forURLScheme: ContentScheme.scheme)
         configuration.defaultWebpagePreferences.allowsContentJavaScript = false
         configuration.websiteDataStore = .nonPersistent()
-        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: job.paper.width / 0.75, height: job.paper.height / 0.75), configuration: configuration)
+        let view = WKWebView(frame: CGRect(x: 0, y: 0, width: 794, height: 1123), configuration: configuration)
         view.navigationDelegate = self
         view.isUserInteractionEnabled = false
+        view.accessibilityElementsHidden = true
         view.isOpaque = false
         view.backgroundColor = .clear
         view.scrollView.backgroundColor = .clear
-        self.view = view
         host?.insertSubview(view, at: 0)
+        self.view = view
+        return view
+    }
+    private func next() {
+        guard let job = queue.first else { return }
+        busy = true
+        turn += 1
+        let current = turn, view = page()
+        SelfTest.note("conversão: início \(job.path)")
+        view.frame = CGRect(x: 0, y: 0, width: job.paper.width / 0.75, height: job.paper.height / 0.75)
         let path = job.path.split(separator: "/").map { $0.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? "" }.joined(separator: "/")
         view.load(URLRequest(url: URL(string: "\(ContentScheme.scheme)://localhost/__fs/\(path)")!))
-        // The system sometimes takes long to give the page a process, or never does: a fresh one starts at once.
-        if retries < 2 {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 12) { [weak self] in
-                guard let self, self.turn == current, !self.started else { return }
-                SelfTest.note("conversão: a página não começou; de novo")
-                self.retries += 1
-                self.discard()
-                self.next()
-            }
-        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 180) { [weak self] in if self?.turn == current { self?.finish(FileError("A conversão excedeu o tempo limite.")) } }
     }
     private func finish(_ error: Error?) {
-        guard view != nil else { return }
+        guard busy else { return }
         SelfTest.note("conversão: fim \(error?.localizedDescription ?? "")")
-        discard()
-        retries = 0
+        if error != nil { discard() }
+        busy = false
         turn += 1
         queue.removeFirst().done(error)
-        next()
+        if !busy { next() }
     }
-
     private func discard() {
         view?.navigationDelegate = nil
         view?.stopLoading()
         view?.removeFromSuperview()
         view = nil
     }
+    @objc private func memoryIsShort() { if !busy { discard() } }
 
-    func webView(_ view: WKWebView, didCommit navigation: WKNavigation!) { started = true; SelfTest.note("conversão: página recebida") }
+    func webView(_ view: WKWebView, didCommit navigation: WKNavigation!) { SelfTest.note("conversão: página recebida") }
     func webView(_ view: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         decisionHandler(action.request.url?.scheme == ContentScheme.scheme && action.navigationType == .other ? .allow : .cancel)
     }
     func webView(_ view: WKWebView, didFinish navigation: WKNavigation!) { SelfTest.note("conversão: página carregada"); wait(view, 0) }
     func webView(_ view: WKWebView, didFail navigation: WKNavigation!, withError error: Error) { finish(error) }
     func webView(_ view: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) { finish(error) }
-    func webViewWebContentProcessDidTerminate(_ view: WKWebView) { finish(FileError("O sistema interrompeu a conversão por falta de memória.")) }
+    func webViewWebContentProcessDidTerminate(_ view: WKWebView) {
+        if busy { finish(FileError("O sistema interrompeu a conversão por falta de memória.")) } else { discard() }
+    }
 
     private func wait(_ view: WKWebView, _ attempt: Int) {
         guard view === self.view else { return }
@@ -86,7 +90,7 @@ final class HtmlPdf: NSObject, WKNavigationDelegate {
         }
     }
     private func print(_ view: WKWebView) {
-        guard view === self.view, let job = queue.first else { return }
+        guard busy, view === self.view, let job = queue.first else { return }
         SelfTest.note("conversão: fontes prontas")
         view.evaluateJavaScript(job.script) { [weak self] value, error in
             guard let self, view === self.view else { return }
@@ -98,7 +102,7 @@ final class HtmlPdf: NSObject, WKNavigationDelegate {
         }
     }
     private func draw(_ view: WKWebView, _ sheets: Sheets, into document: PDFDocument) {
-        guard view === self.view, let job = queue.first else { return }
+        guard busy, view === self.view, let job = queue.first else { return }
         let page = document.pageCount
         if page == sheets.pages {
             finish(document.write(to: job.output) ? nil : FileError("Não foi possível gravar as páginas convertidas.")); return

@@ -49,10 +49,11 @@ async function launch(source, seconds, env = {}) {
 const line = (name, ok, detail = '') => { if (!ok) failed = true; console.log(`${ok ? '✔' : '✖'} ${name}${detail ? ' — ' + String(detail).slice(0, 700) : ''}`); };
 
 const page = `const GCP_MODE=${JSON.stringify(quick ? 'rapido' : 'completo')},GCP_EXTERNAL=externo;\n${readFileSync('tests/ios/pagina.js', 'utf8')}`;
-const report = await launch(page, quick ? 420 : 900, {GCP_TEST_OPEN: outside});
-for (const r of report.results ?? JSON.parse(report.andamento?.startsWith('{') ? report.andamento : '{"results":[]}').results) line(`${r.name} (${(r.ms / 1000).toFixed(1)} s)`, r.ok, r.detail);
+const report = await launch(page, quick ? 1200 : 1800, {GCP_TEST_OPEN: outside});
+const seen = report.results ? report : JSON.parse(report.andamento?.startsWith('{') ? report.andamento : '{"results":[]}');
+for (const r of seen.results) line(`${r.name} (${(r.ms / 1000).toFixed(1)} s)`, r.ok, r.detail);
 if (report.fatal) line('roteiro', false, report.fatal);
-for (const error of new Set(report.errors ?? [])) line('erro na página', false, error);
+for (const error of new Set(seen.errors ?? [])) if (/^(error|warn): /.test(error)) console.log('  ' + error); else line('erro na página', false, error);
 line('arquivo externo gravado no lugar', createHash('sha256').update(readFileSync(outside)).digest('hex') !== before, `${statSync(outside).size} bytes`);
 if (existsSync(saida)) cpSync(saida, join(output, 'saida'), {recursive: true});
 

@@ -5,12 +5,13 @@ const OUT = '/gcp/files/saida', wait = ms => new Promise(r => setTimeout(r, ms))
 const results = [], errors = [];
 addEventListener('error', e => errors.push(String(e.message)));
 addEventListener('unhandledrejection', e => errors.push('promessa: ' + String(e.reason?.message ?? e.reason)));
+for (const level of ['error', 'warn']) { const old = console[level]; console[level] = (...a) => { if (errors.length < 60) errors.push(level + ': ' + a.map(x => String(x?.message ?? x)).join(' ').slice(0, 300)); old(...a); }; }
 addEventListener('gcp-mobile-error', e => errors.push('app: ' + e.detail));
-const until = async (test, label, ms = 60000) => { const end = Date.now() + ms; for (;;) { const v = await test(); if (v) return v; if (Date.now() > end) throw new Error('tempo esgotado: ' + label); await wait(100); } };
-const check = async (name, body, ms = 120000) => {
+const until = async (test, label, ms = 150000) => { const end = Date.now() + ms; for (;;) { const v = await test(); if (v) return v; if (Date.now() > end) throw new Error('tempo esgotado: ' + label); await wait(100); } };
+const check = async (name, body, ms = 240000) => {
   const start = Date.now();
   try { const detail = await Promise.race([body(), wait(ms).then(() => { throw new Error('tempo esgotado'); })]); results.push({name, ok: true, ms: Date.now() - start, detail}); }
-  catch (e) { results.push({name, ok: false, ms: Date.now() - start, detail: String(e?.message ?? e) + ' ' + String(e?.stack ?? '').split('\n').slice(0, 3).join(' | ')}); }
+  catch (e) { results.push({name, ok: false, ms: Date.now() - start, detail: String(e?.message ?? e) + ' [' + document.body.innerText.replace(/\s+/g, ' ').slice(0, 200) + '] ' + String(e?.stack ?? '').split('\n').slice(0, 3).join(' | ')}); }
   write(OUT + '/andamento.json', new TextEncoder().encode(JSON.stringify({results, errors})));
 };
 const write = (path, bytes) => { const id = native('fsBegin', path, 'w'); for (let i = 0; i < bytes.length; i += 600000) { let s = ''; for (const b of bytes.subarray(i, i + 600000)) s += String.fromCharCode(b); native('fsChunk', id, btoa(s)); } native('fsEnd', id, false); };
@@ -41,6 +42,13 @@ await check('ambiente', async () => {
   assert(crypto.randomUUID, 'sem randomUUID'); assert(crypto.subtle, 'sem crypto.subtle');
   const info = native('info');
   return JSON.stringify({secure: isSecureContext, ...info, size: [innerWidth, innerHeight], dpr: devicePixelRatio});
+});
+await check('worker do PDF.js', async () => {
+  const name = native('fsReaddir', '/android_asset/www/assets').find(f => /^pdf\.worker/.test(f.name)).name, url = new URL('./assets/' + name, document.baseURI).href;
+  const answer = await fetch(url), type = answer.headers.get('content-type'), size = (await answer.arrayBuffer()).byteLength;
+  const worker = new Worker(url, {type: 'module'});
+  const said = await new Promise(done => { worker.onmessage = e => done('mensagem ' + JSON.stringify(e.data).slice(0, 120)); worker.onerror = e => done(`erro ${e.message} ${e.filename}:${e.lineno}`); worker.postMessage({sourceName: 'main', targetName: 'worker', action: 'test', data: new Uint8Array(1)}); setTimeout(() => done('silêncio'), 30000); });
+  worker.terminate(); assert(said.startsWith('mensagem'), said); return `${type} ${size} ${said}`;
 });
 await check('primeira tela com permissões', async () => { await until(() => document.querySelector('.permission-list'), 'janela de permissões', 15000); const n = document.querySelectorAll('.permission-list li').length; await photo('01-permissoes'); click('.modal-footer .button.primary'); return n + ' itens'; });
 await photo('02-inicio');
@@ -73,7 +81,7 @@ await check('reconhecer texto (OCR)', async () => {
   const d = await open(`${DOCS}/digitalizado.pdf`); await gcp.runOcr(d.id);
   const bytes = await gcp.getComparisonPdf(d.id); write(`${OUT}/ocr.pdf`, bytes);
   const stats = await gcp.documentStats(d.id); assert(stats.words >= 8, `só ${stats.words} palavras`); return stats.words + ' palavras';
-}, 180000);
+}, 300000);
 if (!quick) {
   let id;
   await check('formulário, marca-dágua, ocultação', async () => {

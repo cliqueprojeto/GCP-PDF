@@ -35,13 +35,14 @@ const outside = join(output, 'documento-externo.pdf');
 copyFileSync(join(fixtures, 'relatorio-cultural.pdf'), outside);
 const before = createHash('sha256').update(readFileSync(outside)).digest('hex');
 
-async function launch(source, seconds, env = {}) {
+async function launch(source, seconds, done = () => false, env = {}) {
   const script = join(output, 'roteiro.js'), result = join(output, 'resultado.json');
   writeFileSync(script, source); rmSync(result, {force: true});
   extra = Object.fromEntries(Object.entries({GCP_TEST: script, GCP_TEST_RESULT: result, ...env}).map(([k, v]) => ['SIMCTL_CHILD_' + k, v]));
   simctl('launch', '--terminate-running-process', found.udid, ID, '-AppleLanguages', '(pt-BR)', '-AppleLocale', 'pt_BR'); extra = {};
   for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(250)) {
     if (existsSync(saida)) for (const mark of readdirSync(saida).filter(n => n.startsWith('foto-'))) { try { simctl('io', found.udid, 'screenshot', join(output, mark.slice(5) + '.png')); } catch (e) { console.log(String(e)); } rmSync(join(saida, mark), {force: true}); }
+    if (done()) return null;
     if (existsSync(result)) { await sleep(100); return JSON.parse(readFileSync(result, 'utf8')); }
   }
   return {fatal: 'o roteiro não terminou', andamento: existsSync(join(saida, 'andamento.json')) ? readFileSync(join(saida, 'andamento.json'), 'utf8') : '(nada)'};
@@ -49,7 +50,7 @@ async function launch(source, seconds, env = {}) {
 const line = (name, ok, detail = '') => { if (!ok) failed = true; console.log(`${ok ? '✔' : '✖'} ${name}${detail ? ' — ' + String(detail).slice(0, 700) : ''}`); };
 
 const page = `const GCP_MODE=${JSON.stringify(quick ? 'rapido' : 'completo')},GCP_EXTERNAL=externo;\n${readFileSync('tests/ios/pagina.js', 'utf8')}`;
-const report = await launch(page, quick ? 1200 : 1800, {GCP_TEST_OPEN: outside});
+const report = await launch(page, quick ? 1200 : 1800, undefined, {GCP_TEST_OPEN: outside});
 const seen = report.results ? report : JSON.parse(report.andamento?.startsWith('{') ? report.andamento : '{"results":[]}');
 for (const r of seen.results) line(`${r.name} (${(r.ms / 1000).toFixed(1)} s)`, r.ok, r.detail);
 if (report.fatal) line('roteiro', false, report.fatal);
@@ -67,10 +68,15 @@ for (const [version, broken] of [['90.0.0', false], ['91.0.0', true]]) {
   if (broken) next['www/index.html'] = strToU8('<!doctype html><p>quebrado</p>');
   const zip = join(documents, 'teste', `${version}.zip`);
   writeFileSync(zip, zipSync(next, {level: 1}));
-  // The page goes away when the update applies: only what the next start says matters.
-  await launch(`webkit.messageHandlers.gcp.postMessage({id: 990001, method: 'apply-content', payload: JSON.stringify({path: '/gcp/files/teste/${version}.zip', version: '${version}'})}); await new Promise(r => setTimeout(r, 15000)); return '{}';`, 14);
+  // The page goes away when the update applies: what counts is the content in place, however slow the machine is.
+  const applied = () => readdirSync(join(data, 'Library'), {recursive: true}).some(f => String(f).endsWith(join('conteudo', version, 'conteudo.json')));
+  const started = Date.now(), answer = await launch(`const old = window.__gcpNative.receive, said = new Promise(done => { window.__gcpNative.receive = text => { const m = JSON.parse(text); if (m.id === 990001) done(text); else old(text); }; });
+    webkit.messageHandlers.gcp.postMessage({id: 990001, method: 'apply-content', payload: JSON.stringify({path: '/gcp/files/teste/${version}.zip', version: '${version}'})});
+    return JSON.stringify({resposta: await Promise.race([said, new Promise(r => setTimeout(() => r('nenhuma'), 150000))])});`, 160, applied);
+  console.log(`  ${version}: ${applied() ? 'instalada' : 'NÃO instalada'} em ${((Date.now() - started) / 1000).toFixed(1)} s ${answer?.resposta ?? ''}`);
+  await sleep(5000);
   if (broken) for (let n = 0; n < 3; n++) await launch('return "{}"', 7);
-  const now = await launch(`return JSON.stringify({version: JSON.parse(prompt('gcp:info', '[]')).v.version, root: !!document.querySelector('#root > *'), documentos: document.body.innerText.slice(0, 80)})`, 30);
+  const now = await launch(`return JSON.stringify({version: JSON.parse(prompt('gcp:info', '[]')).v.version, root: !!document.querySelector('#root > *'), documentos: document.body.innerText.slice(0, 80)})`, 90);
   line(broken ? 'atualização com defeito desfeita sozinha' : 'atualização aplicada pelo próprio aplicativo', now.root && now.version === (broken ? info.version : version), JSON.stringify(now));
   rmSync(zip, {force: true});
 }

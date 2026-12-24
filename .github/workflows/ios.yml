@@ -17,6 +17,8 @@ on:
         description: Release existente que receberá os arquivos
         required: true
         type: string
+  push:
+    branches: ['claude/amazing-keller-78h01t']
 permissions:
   contents: read
 concurrency:

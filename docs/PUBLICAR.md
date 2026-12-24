@@ -32,10 +32,12 @@ npm.cmd run publicar -- grande
 
 ## Distribuir para todos os sistemas
 
-Depois de preparar o número da versão e a entrada em `assets/novidades.json`, use o workflow **Publicar versão (Windows, Linux e macOS)** com a etiqueta da versão e o commit correspondente. Ele cria a release com o instalador Windows e o manifesto `atualizacao.json`. Depois anexa os pacotes Linux e macOS e os respectivos SHA-256.
+Depois de preparar o número da versão e a entrada em `assets/novidades.json`, use o workflow **Publicar versão (todos os sistemas)** com a etiqueta da versão e o commit correspondente. Ele cria a release com o instalador Windows e o manifesto `atualizacao.json`. Depois anexa os pacotes de Linux, macOS, Android e iPhone/iPad e os respectivos SHA-256.
 
 - **Arch, BigLinux e Manjaro** — depois de o DEB estar publicado, prepare e confirme a receita com o digest do DEB. Execute o workflow **Pacote Arch Linux e receita AUR** para anexar o pacote à versão e atualizar o canal pacman. [Instruções de empacotamento](../packaging/archlinux/README.md)
 - **Android** — gere os APKs com a mesma chave usada na versão instalada. Anexe o APK universal, os APKs por arquitetura e `SHA256SUMS-Android.txt` à mesma versão. O atualizador procura o nome do APK universal. [Instruções do Android](../android/README.md)
+
+- **iPhone e iPad** — gerado pelo workflow **iPhone e iPad (IPA)**, que também testa o aplicativo no simulador. Anexa o `.ipa`, a atualização aplicada dentro do aplicativo (`…-ios-conteudo-sN.zip`), a fonte `altstore.json` e `SHA256SUMS-iOS.txt`. Se o código Swift, o motor ou o `Info.plist` mudarem, aumente o número em `ios/shell.txt` antes de publicar. [Instruções do iPhone e do iPad](../ios/README.md)
 
 ## Fazer um ensaio sem publicar
 

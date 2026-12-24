@@ -20,3 +20,12 @@ test('cada sistema recebe a atualização no mesmo tipo de pacote que instalou',
  assert.equal(appBundle('/Applications/GCP-PDF.app/Contents/MacOS/GCP-PDF'),'/Applications/GCP-PDF.app');
  assert.equal(appBundle('/opt/GCP-PDF/gcp-pdf'),undefined);
 });
+
+test('iPhone e iPad recebem o conteúdo da mesma parte nativa e, sem ele, o .ipa',()=>{
+ const content=installerPattern('ios','arm64','appimage',true,2),ipa=installerPattern('ios','arm64');
+ assert.ok(content.test('GCP-PDF-0.19.0-ios-conteudo-s2.zip'));
+ assert.ok(!content.test('GCP-PDF-0.19.0-ios-conteudo-s3.zip'));
+ assert.ok(!content.test('GCP-PDF-0.19.0-ios.ipa'));
+ assert.ok(ipa.test('GCP-PDF-0.19.0-ios.ipa'));
+ assert.ok(!ipa.test('GCP-PDF-0.19.0-macOS-arm64.zip'));
+});

@@ -1,11 +1,11 @@
-name: Publicar versão (Windows, Linux e macOS)
+name: Publicar versão (todos os sistemas)
 on:
   workflow_dispatch:
     inputs:
       release_tag:
         description: Versão a publicar (ex. v0.13.1); a etiqueta é criada no commit escolhido abaixo se ainda não existir
         required: true
-        default: v0.17.2
+        default: v0.18.0
       ref:
         description: Ramo ou commit de onde sai a versão
         required: true
@@ -94,5 +94,13 @@ jobs:
       contents: write
     uses: ./.github/workflows/android.yml
     secrets: inherit
+    with:
+      release_tag: ${{ inputs.release_tag }}
+  ios:
+    name: iPhone e iPad (IPA)
+    needs: windows
+    permissions:
+      contents: write
+    uses: ./.github/workflows/ios.yml
     with:
       release_tag: ${{ inputs.release_tag }}

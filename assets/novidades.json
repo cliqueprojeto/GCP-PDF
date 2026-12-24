@@ -1,5 +1,16 @@
 [
   {
+    "versao": "0.18.0",
+    "data": "2026-12-24",
+    "itens": [
+      "GCP-PDF para iPhone e iPad (iOS e iPadOS 16.4 ou mais recente): a mesma interface e os mesmos recursos, com abrir e salvar pelo app Arquivos e pelo iCloud Drive, digitalização pela câmera com recorte automático, impressão, compartilhamento e chaves guardadas no Keychain. Sem conta de desenvolvedor: cada pessoa instala com o próprio Apple ID gratuito.",
+      "iPhone e iPad: na primeira abertura, uma tela mostra cada permissão com um botão. Se alguma foi negada antes, o botão abre direto a página do GCP-PDF nos Ajustes. A lista fica também em Configurações.",
+      "iPhone e iPad: aviso de versão nova por notificação e atualização dentro do próprio aplicativo, sem desinstalar nem instalar por cima. Se uma atualização não abrir, a versão anterior volta sozinha.",
+      "iPhone e iPad: lembrete um dia antes de vencer a assinatura gratuita da Apple, com atalho para renovar.",
+      "Android: o reconhecimento de texto (OCR) em inglês e espanhol agora vem no aplicativo, como no computador."
+    ]
+  },
+  {
     "versao": "0.17.2",
     "data": "2026-12-11",
     "itens": [

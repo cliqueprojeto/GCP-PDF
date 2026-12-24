@@ -6,12 +6,12 @@
 
 **Leitor e editor de PDF completo: editar texto e imagens originais, comentar, organizar páginas, formulários, assinatura ICP-Brasil, OCR e conversão para Word, Excel, PowerPoint e EPUB — tudo no seu computador.**
 
-Livre · Gratuito · Sem cadastro · Windows, Linux, macOS e Android · Português, English e Español
+Livre · Gratuito · Sem cadastro · Windows, Linux, macOS, Android, iPhone e iPad · Português, English e Español
 
 [![Última versão](https://img.shields.io/github/v/release/cliqueprojeto/GCP-PDF?label=vers%C3%A3o&color=8b5cf6)](https://github.com/cliqueprojeto/GCP-PDF/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/cliqueprojeto/GCP-PDF/total?color=4cc3f5)](https://github.com/cliqueprojeto/GCP-PDF/releases)
 [![Licença](https://img.shields.io/badge/licen%C3%A7a-GPL--3.0-34d399)](LICENSE)
-![Plataformas](https://img.shields.io/badge/Windows%20%C2%B7%20Linux%20%C2%B7%20macOS%20%C2%B7%20Android-ec4899)
+![Plataformas](https://img.shields.io/badge/Windows%20%C2%B7%20Linux%20%C2%B7%20macOS%20%C2%B7%20Android%20%C2%B7%20iOS%20%C2%B7%20iPadOS-ec4899)
 ![Idiomas](https://img.shields.io/badge/PT%20%C2%B7%20EN%20%C2%B7%20ES-f59e0b)
 
 **[⬇️ Baixar](#️-download-e-instalação)** · **[✨ Recursos](#-recursos)** · **[🖼️ Telas](#️-telas)** · **[🔐 Segurança](#-segurança-e-privacidade)** · **[📜 Versões](HISTORICO.md)** · **[❤️ Apoie](#️-apoie-o-projeto)**
@@ -38,6 +38,7 @@ Os arquivos ficam **sempre no seu computador**: sem conta, sem envio para servid
 
 | Versão | Destaques |
 |---|---|
+| **0.18.0** | **GCP-PDF para iPhone e iPad** com a mesma interface e os mesmos recursos, sem conta de desenvolvedor; permissões liberadas por botões; aviso de versão nova e **atualização dentro do próprio aplicativo**, sem reinstalar; OCR em inglês e espanhol também no Android |
 | **0.17.2** | **Linux sem senha de cofre**: chaves de API de IA e backup/sincronização com o Google Drive salvam de forma 100% automática com proteção local (AES-256-GCM), sem exigir KWallet, Chaveiro do GNOME ou cofre do sistema |
 | **0.17.1** | **Windows (WIA) validado em scanner Brother ADS-1000W** (ADF, lote contínuo, duplex e UTF-8 corrigidos); **compactação de PDF aprimorada** com novo modo **Alvo de tamanho (MB)**, compressão inteligente na digitalização e atalho direto para comprimir e dividir por tamanho |
 | **0.17.0** | **Digitalização renovada**: correção definitiva no Windows (WIA) para Brother ADS-1000W e scanners WIA 2.0; interface redesenhada sem elementos estourados; **lote contínuo (ADF)** e **duplex** no Windows, Linux e macOS (USB e Wi-Fi); **intercalação frente/verso** para duplex manual; **diagnóstico inteligente e assistente de drivers** para scanners e impressoras |
@@ -121,6 +122,7 @@ Baixe o arquivo do seu sistema na [página da última versão](https://github.co
 | **macOS Apple Silicon** | `GCP-PDF-x.y.z-macOS-arm64.dmg` | Abra o DMG e arraste o GCP-PDF para **Aplicativos**. |
 | **macOS Intel** | `GCP-PDF-x.y.z-macOS-x64.dmg` | Abra o DMG e arraste o GCP-PDF para **Aplicativos**. |
 | **Android (celular e tablet)** | `GCP-PDF-x.y.z-android-arm64-v8a.apk` | Baixe pelo celular, toque no arquivo, permita *Instalar apps desconhecidos* e confirme. Há também `-armeabi-v7a.apk` (aparelhos mais simples) e o universal `-android.apk`. |
+| **iPhone e iPad (iOS/iPadOS 16.4+)** | `GCP-PDF-x.y.z-ios.ipa` | Instale pelo SideStore com o seu Apple ID gratuito. **[Passo a passo →](docs/instalar-iphone-ipad.md)** |
 
 <details>
 <summary><b>Instalar pelo terminal (Linux)</b></summary>
@@ -149,7 +151,7 @@ Sem FUSE, extraia o AppImage com `./arquivo.AppImage --appimage-extract` e execu
 <details>
 <summary><b>Atualizações</b></summary>
 
-O programa verifica atualizações ao abrir (frequência em **Configurações › Atualizações**) e avisa quando há versão nova. Ela é baixada, conferida pelo SHA-256 e instalada por cima da atual, sem desinstalar e mantendo seus arquivos e configurações: no Windows pelo instalador; no Linux pelo mesmo tipo de pacote instalado (`.deb`, `.rpm`, AppImage ou o pacote do Arch), pedindo a senha de administrador pela janela do sistema; no macOS trocando o aplicativo ao fechar; no Android, o sistema oferece **Atualizar** sobre o app instalado. No Arch, BigLinux e Manjaro, as atualizações chegam também pelo pacman e pelo Pamac. As versões até a 0.15.0 instalam a 0.16.0 pela página de downloads uma última vez; daí em diante, pelo próprio programa.
+O programa verifica atualizações ao abrir (frequência em **Configurações › Atualizações**) e avisa quando há versão nova. Ela é baixada, conferida pelo SHA-256 e instalada por cima da atual, sem desinstalar e mantendo seus arquivos e configurações: no Windows pelo instalador; no Linux pelo mesmo tipo de pacote instalado (`.deb`, `.rpm`, AppImage ou o pacote do Arch), pedindo a senha de administrador pela janela do sistema; no macOS trocando o aplicativo ao fechar; no Android, o sistema oferece **Atualizar** sobre o app instalado; no iPhone e no iPad, o próprio aplicativo aplica a versão nova e reabre atualizado (se a parte nativa mudar, ele abre o SideStore com a versão pronta para instalar por cima). No Arch, BigLinux e Manjaro, as atualizações chegam também pelo pacman e pelo Pamac. As versões até a 0.15.0 instalam a 0.16.0 pela página de downloads uma última vez; daí em diante, pelo próprio programa.
 </details>
 
 <details>
@@ -169,7 +171,7 @@ Depois da primeira abertura, **Combinar em um PDF** e **Converter para PDF** apa
 <details>
 <summary><b>Verificar a integridade do download</b></summary>
 
-Os hashes SHA-256 ficam em `SHA256SUMS-linux-macOS.txt` e `SHA256SUMS-ArchLinux.txt` na própria release:
+Os hashes SHA-256 ficam em `SHA256SUMS-linux-macOS.txt`, `SHA256SUMS-ArchLinux.txt`, `SHA256SUMS-Android.txt` e `SHA256SUMS-iOS.txt` na própria release:
 
 ```bash
 sha256sum -c SHA256SUMS-linux-macOS.txt --ignore-missing
@@ -209,6 +211,16 @@ sha256sum -c SHA256SUMS-linux-macOS.txt --ignore-missing
 
 O mesmo GCP-PDF do computador, adaptado ao toque: barra superior, ferramentas por categoria na parte de baixo, painéis deslizantes, pinça para zoom, seleção de texto por toque longo, **digitalização com a câmera** e "Abrir com" / "Compartilhar" do Android. As conversões de Word, Excel, PowerPoint, EPUB e OCR usam os mesmos motores do computador. Detalhes e compilação em [android/README.md](android/README.md).
 
+## 🍎 iPhone e iPad
+
+O mesmo GCP-PDF, com a mesma interface e os mesmos motores, em um aplicativo nativo em Swift: abre e salva pelo app **Arquivos** e pelo **iCloud Drive**, recebe documentos por "Abrir com", **digitaliza com a câmera** recortando a folha, imprime, compartilha e guarda as chaves no Keychain. Serve também para dar sobrevida a aparelhos antigos: basta iOS ou iPadOS 16.4.
+
+- **Instalação sem conta de desenvolvedor**: cada pessoa instala com o próprio Apple ID gratuito. [Passo a passo com links diretos](docs/instalar-iphone-ipad.md).
+- **Permissões por botão**: a primeira tela lista cada uma; se alguma foi negada, o botão abre a página certa dos Ajustes.
+- **O que a Apple exige**: a assinatura gratuita vale 7 dias. O SideStore a renova no próprio aparelho, e o GCP-PDF avisa um dia antes.
+
+Detalhes e compilação em [ios/README.md](ios/README.md).
+
 ## 🛠️ Desenvolvimento
 
 ```bash
@@ -220,6 +232,7 @@ npm test                   # testes automatizados
 npm run pack:win           # instalador e portátil do Windows (no Windows)
 npm run prepare:native && npm run pack:linux   # pacotes Linux
 npm run pack:mac           # DMG/ZIP (no macOS da arquitetura correspondente)
+npm run engine:ios && npm run pack:ios         # IPA para iPhone e iPad (no macOS com Xcode e xcodegen)
 ```
 
 Requisitos: Node.js da `.nvmrc` e o npm indicado em `package.json`. O workflow **Instaladores Linux e macOS** compila em cada arquitetura, roda os testes e testa o aplicativo empacotado (abertura, renderização, edição, OCR, assinatura A1 temporária e ações rápidas) antes de publicar. Como lançar uma versão: [docs/PUBLICAR.md](docs/PUBLICAR.md).
@@ -249,7 +262,7 @@ Desenvolvido por **Bruno Albertini** · [Gestão Cultural Pro](https://www.gesta
 
 ## 🇺🇸 English
 
-**GCP-PDF** is a complete PDF reader and editor that runs on your own computer — no account, no uploads, no ads. Interface in Portuguese, English and Spanish, for Windows, Linux, macOS and Android.
+**GCP-PDF** is a complete PDF reader and editor that runs on your own computer — no account, no uploads, no ads. Interface in Portuguese, English and Spanish, for Windows, Linux, macOS, Android, iPhone and iPad (iOS/iPadOS 16.4+, [installed with your own free Apple ID](docs/instalar-iphone-ipad.md)).
 
 - **Read:** PDF with tabs, bookmarks, thumbnails, reading mode and filters; EPUB books with themes, page-turn effects, highlights and reading-time estimates; comics and manga (CBZ, CBR, CB7).
 - **Edit:** change the original text and images of the page keeping font, size and color; comments anchored to text, highlights, stamps, shapes, freehand drawing and measurements.
@@ -263,7 +276,7 @@ Download the installer for your system from the [latest release](https://github.
 
 ## 🇪🇸 Español
 
-**GCP-PDF** es un lector y editor de PDF completo que funciona en tu propio ordenador — sin cuenta, sin subir archivos y sin anuncios. Interfaz en portugués, inglés y español, para Windows, Linux, macOS y Android.
+**GCP-PDF** es un lector y editor de PDF completo que funciona en tu propio ordenador — sin cuenta, sin subir archivos y sin anuncios. Interfaz en portugués, inglés y español, para Windows, Linux, macOS, Android, iPhone y iPad (iOS/iPadOS 16.4+, [instalado con su propio Apple ID gratuito](docs/instalar-iphone-ipad.md)).
 
 - **Leer:** PDF con pestañas, marcadores, miniaturas, modo lectura y filtros; libros EPUB con temas, efecto de pasar página, destacados y tiempo restante; cómics y manga (CBZ, CBR, CB7).
 - **Editar:** cambia el texto y las imágenes originales de la página manteniendo fuente, tamaño y color; comentarios, destacados, sellos, formas, dibujo libre y medidas.

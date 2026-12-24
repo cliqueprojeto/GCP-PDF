@@ -53,6 +53,9 @@ for (const [family, aliases] of Object.entries(FACES)) for (const [style, weight
 }
 await writeFile(join(appAssets, 'fonts/fonts.css'), css.join('\n') + '\n');
 await mkdir(join(appAssets, 'licenses'), {recursive: true});
-for (const [from, to] of [['/usr/share/licenses/ttf-carlito/LICENSE', 'OFL-Carlito.txt'], ['/usr/share/licenses/ttf-caladea/OFL.txt', 'OFL-Caladea.txt'], ['/usr/share/licenses/ttf-liberation/LICENSE', 'OFL-Liberation.txt']])
-  if (existsSync(from)) await copyFile(from, join(appAssets, 'licenses', to));
+// Where Arch and Debian/Ubuntu keep the license of each font package.
+for (const [name, ...places] of [['Carlito', '/usr/share/licenses/ttf-carlito/LICENSE', '/usr/share/doc/fonts-crosextra-carlito/copyright'], ['Caladea', '/usr/share/licenses/ttf-caladea/OFL.txt', '/usr/share/doc/fonts-crosextra-caladea/copyright'], ['Liberation', '/usr/share/licenses/ttf-liberation/LICENSE', '/usr/share/doc/fonts-liberation/copyright']]) {
+  const from = places.find(existsSync);
+  if (from) await copyFile(from, join(appAssets, 'licenses', `OFL-${name}.txt`)); else console.warn(`Aviso: licença da fonte ${name} não encontrada.`);
+}
 }

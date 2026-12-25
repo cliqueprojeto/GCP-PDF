@@ -122,7 +122,7 @@ Baixe o arquivo do seu sistema na [página da última versão](https://github.co
 | **macOS Apple Silicon** | `GCP-PDF-x.y.z-macOS-arm64.dmg` | Abra o DMG e arraste o GCP-PDF para **Aplicativos**. |
 | **macOS Intel** | `GCP-PDF-x.y.z-macOS-x64.dmg` | Abra o DMG e arraste o GCP-PDF para **Aplicativos**. |
 | **Android (celular e tablet)** | `GCP-PDF-x.y.z-android-arm64-v8a.apk` | Baixe pelo celular, toque no arquivo, permita *Instalar apps desconhecidos* e confirme. Há também `-armeabi-v7a.apk` (aparelhos mais simples) e o universal `-android.apk`. |
-| **iPhone e iPad (iOS/iPadOS 16.4+)** | `GCP-PDF-x.y.z-ios.ipa` | Instale pelo SideStore com o seu Apple ID gratuito. **[Passo a passo →](docs/instalar-iphone-ipad.md)** |
+| **iPhone e iPad (iOS/iPadOS 16.4+)** | `GCP-PDF-x.y.z-ios.ipa` | Instale pelo cabo USB, com o iloader e o seu Apple ID gratuito. **[Passo a passo →](docs/instalar-iphone-ipad.md)** |
 
 <details>
 <summary><b>Instalar pelo terminal (Linux)</b></summary>
@@ -151,7 +151,7 @@ Sem FUSE, extraia o AppImage com `./arquivo.AppImage --appimage-extract` e execu
 <details>
 <summary><b>Atualizações</b></summary>
 
-O programa verifica atualizações ao abrir (frequência em **Configurações › Atualizações**) e avisa quando há versão nova. Ela é baixada, conferida pelo SHA-256 e instalada por cima da atual, sem desinstalar e mantendo seus arquivos e configurações: no Windows pelo instalador; no Linux pelo mesmo tipo de pacote instalado (`.deb`, `.rpm`, AppImage ou o pacote do Arch), pedindo a senha de administrador pela janela do sistema; no macOS trocando o aplicativo ao fechar; no Android, o sistema oferece **Atualizar** sobre o app instalado; no iPhone e no iPad, o próprio aplicativo aplica a versão nova e reabre atualizado (se a parte nativa mudar, ele abre o SideStore com a versão pronta para instalar por cima). No Arch, BigLinux e Manjaro, as atualizações chegam também pelo pacman e pelo Pamac. As versões até a 0.15.0 instalam a 0.16.0 pela página de downloads uma última vez; daí em diante, pelo próprio programa.
+O programa verifica atualizações ao abrir (frequência em **Configurações › Atualizações**) e avisa quando há versão nova. Ela é baixada, conferida pelo SHA-256 e instalada por cima da atual, sem desinstalar e mantendo seus arquivos e configurações: no Windows pelo instalador; no Linux pelo mesmo tipo de pacote instalado (`.deb`, `.rpm`, AppImage ou o pacote do Arch), pedindo a senha de administrador pela janela do sistema; no macOS trocando o aplicativo ao fechar; no Android, o sistema oferece **Atualizar** sobre o app instalado; no iPhone e no iPad, o próprio aplicativo aplica a versão nova e reabre atualizado (se a parte nativa mudar, instale o `.ipa` novo por cima, pelo cabo ou pelo SideStore). No Arch, BigLinux e Manjaro, as atualizações chegam também pelo pacman e pelo Pamac. As versões até a 0.15.0 instalam a 0.16.0 pela página de downloads uma última vez; daí em diante, pelo próprio programa.
 </details>
 
 <details>
@@ -219,7 +219,7 @@ O mesmo GCP-PDF, com a mesma interface e os mesmos motores, em um aplicativo nat
 
 - **Instalação sem conta de desenvolvedor**: cada pessoa instala com o próprio Apple ID gratuito. [Passo a passo com links diretos](docs/instalar-iphone-ipad.md).
 - **Permissões por botão**: a primeira tela lista cada uma; se alguma foi negada, o botão abre a página certa dos Ajustes.
-- **O que a Apple exige**: a assinatura gratuita vale 7 dias. O SideStore a renova no próprio aparelho, e o GCP-PDF avisa um dia antes.
+- **O que a Apple exige**: a assinatura gratuita vale 7 dias. O GCP-PDF avisa um dia antes, e basta instalar de novo por cima, sem desinstalar.
 
 Detalhes e compilação em [ios/README.md](ios/README.md).
 

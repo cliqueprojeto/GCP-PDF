@@ -38,6 +38,7 @@ Os arquivos ficam **sempre no seu computador**: sem conta, sem envio para servid
 
 | Versão | Destaques |
 |---|---|
+| **0.19.0** | **Edição livre**: a caixa de texto cresce sozinha ou pelas alças, sem o aviso de espaço; textos e imagens são arrastados e excluídos direto na página; botão **Justificar**; dicas no rodapé, sem mover a página. **Conversão para Word, Excel e PowerPoint mais fiel** em PDFs com degradês, cartões, colunas, molduras e códigos de barras. Campo já assinado sem "Assinar aqui" por cima |
 | **0.18.0** | **GCP-PDF para iPhone e iPad** com a mesma interface e os mesmos recursos, sem conta de desenvolvedor; permissões liberadas por botões; aviso de versão nova e **atualização dentro do próprio aplicativo**, sem reinstalar; OCR em inglês e espanhol também no Android |
 | **0.17.2** | **Linux sem senha de cofre**: chaves de API de IA e backup/sincronização com o Google Drive salvam de forma 100% automática com proteção local (AES-256-GCM), sem exigir KWallet, Chaveiro do GNOME ou cofre do sistema |
 | **0.17.1** | **Windows (WIA) validado em scanner Brother ADS-1000W** (ADF, lote contínuo, duplex e UTF-8 corrigidos); **compactação de PDF aprimorada** com novo modo **Alvo de tamanho (MB)**, compressão inteligente na digitalização e atalho direto para comprimir e dividir por tamanho |

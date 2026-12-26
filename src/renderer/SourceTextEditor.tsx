@@ -292,7 +292,7 @@ export function SourceTextEditor({ paragraph, pageText, spacing = [], caret, oth
       style={{ left: whole.x + frame.dx + shown.left - 2, top: whole.y + frame.dy - 2, width: shown.width + 4, height: height + 4, ["--handle" as string]: `${8 / scale}px`, ["--grip" as string]: `${22 / scale}px` }}
       onPointerDown={(e) => e.stopPropagation()} onDoubleClick={(e) => e.stopPropagation()}
       onKeyDown={(e) => { e.stopPropagation(); if (e.key === "Escape") { e.preventDefault(); done.current = true; onCancel(true); } else if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void apply(); } }}
-      onBlur={(e) => { const to = e.relatedTarget as HTMLElement | null, pointer = lastPointer.current; if (box.current?.contains(to) || to?.closest(KEEPS_EDITOR) || (pointer && Date.now() - pointer.at < 200 && pointer.target.closest(KEEPS_EDITOR))) return; void apply(); }}>
+      onBlur={(e) => { const to = e.relatedTarget as HTMLElement | null, pointer = lastPointer.current; if (!to && box.current?.contains(document.activeElement)) return; /* only the window lost the focus: the text stays open */ if (box.current?.contains(to) || to?.closest(KEEPS_EDITOR) || (pointer && Date.now() - pointer.at < 200 && pointer.target.closest(KEEPS_EDITOR))) return; void apply(); }}>
       {regions.map((r) => {
         const { p } = r, at = place(r), fallback = p.family ? `"${p.family}", Helvetica, Arial, sans-serif` : "Helvetica, Arial, sans-serif";
         // The draft takes the paragraph's weight and slant: a page font the browser cannot load (the standard PDF

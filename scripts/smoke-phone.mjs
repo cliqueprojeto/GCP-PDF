@@ -50,12 +50,12 @@ try{
   check('aplicar não mexe a página',same(home,await at()),{home,now:await at()});
  }
  const scale=home[2]/595;let from=await find('vizinho'),rev=(await state()).revision;b=await box('vizinho');
- await touch('touchStart',b.x+15,b.y+5);await page.waitForTimeout(450);for(let i=1;i<=8;i++){await touch('touchMove',b.x+15+i*4,b.y+5+i*5);await page.waitForTimeout(20);}await shot('evidence/ui/phone-4-arrastando.png');await touch('touchEnd');await settled(rev);
- let to=await find('vizinho');check('segurar e arrastar move o texto',!!to&&Math.abs(to.rect.x-from.rect.x-32/scale)<8&&Math.abs(to.rect.y-from.rect.y-40/scale)<8,{from:from.rect,to:to?.rect});
+ await touch('touchStart',b.x+15,b.y+5);await page.waitForTimeout(450);for(let i=1;i<=8;i++){await touch('touchMove',b.x+15+i*4,b.y+5+i*2);await page.waitForTimeout(20);}await sheet.evaluate(el=>{const r=el.getBoundingClientRect();el.dispatchEvent(new PointerEvent('pointermove',{bubbles:true,pointerId:77,pointerType:'mouse',clientX:r.x+270,clientY:r.y+130}));});await shot('evidence/ui/phone-4-arrastando.png');await touch('touchEnd');await settled(rev);
+ let to=await find('vizinho');check('segurar e arrastar move o texto',!!to&&Math.abs(to.rect.x-from.rect.x-32/scale)<8&&Math.abs(to.rect.y-from.rect.y-16/scale)<8,{from:from.rect,to:to?.rect});
  check('arrastar não mexe a página',same(home,await at()),{home,now:await at()});
  await page.waitForTimeout(300);rev=(await state()).revision;b=await box('Nome: Fulano');await touch('touchStart',b.x+20,b.y+8);for(let i=1;i<=6;i++){await touch('touchMove',b.x+20,b.y+8-i*12);await page.waitForTimeout(16);}await touch('touchEnd');await page.waitForTimeout(700);
  check('deslizar rápido não move o texto',(await state()).revision===rev);
- await page.waitForTimeout(500);b=await box('vizinho');await tap(b.x+15,b.y+5);await page.locator('.m-text-sheet').waitFor();rev=(await state()).revision;await tapOn(page.locator('.m-text-actions .danger'));await settled(rev);check('Excluir texto remove',!await find('vizinho'));
+ await page.waitForTimeout(500);b=await box('vizinho');await tap(b.x+15,b.y+5);await page.locator('.m-text-sheet').waitFor();rev=(await state()).revision;await tapOn(page.locator('.m-text-actions .danger'));await settled(rev);check('Excluir texto remove',!await find('vizinho'),{textos:(await texts()).map(t=>[t.text,t.rect.y]),aviso:await page.locator('.toast').allTextContents(),folha:await page.locator('.m-text-sheet').count()});
 }catch(error){failed++;await app.windows()[0]?.screenshot({path:'evidence/ui/phone-erro.png'}).catch(()=>{});console.log('✖',String(error).slice(0,500));}
 finally{check('sem erros de página',!errors.length,errors);await Promise.race([app.close().catch(()=>{}),new Promise(done=>setTimeout(done,6000))]);app.process().kill();}
 process.exit(failed?1:0);

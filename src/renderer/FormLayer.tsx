@@ -50,7 +50,9 @@ export function FormLayer({ pageRef, rotation, scale, values, interactive, onCha
       div.current.style.setProperty("--total-scale-factor", String(scale));
       const layer = new pdfjs.AnnotationLayer({ div: div.current, page, viewport, accessibilityManager: null, annotationCanvasMap: null, annotationEditorUIManager: null, structTreeLayer: null, commentManager: null, linkService, annotationStorage: storage } as any);
       await layer.render({ viewport, div: div.current, annotations, page, linkService: linkService as any, annotationStorage: storage, renderForms: true, enableScripting: false, imageResourcesPath: "" } as any);
-      if(!dead)setButtonView({buttons:(annotations as any[]).filter(a=>a.pushButton),transform:pageViewport.transform,signatures:(annotations as any[]).filter(a=>a.fieldType==="Sig"&&!a.fieldValue),view:page.view as number[]});
+      // A signed field shows its stamp only; when that cannot be read, nothing is drawn over it.
+      const slots=(annotations as any[]).filter(a=>a.fieldType==="Sig"),signed=slots.length?await window.gcp.getSignedFields(pageRef.base).catch(()=>slots.map(a=>a.fieldName as string)):[];
+      if(!dead)setButtonView({buttons:(annotations as any[]).filter(a=>a.pushButton),transform:pageViewport.transform,signatures:slots.filter(a=>!signed.includes(a.fieldName)),view:page.view as number[]});
     })().catch(error=>{if(!dead)onError(error);});
     return () => { dead = true; };
   }, [pageRef.base, pageRef.src, rotation, scale]);

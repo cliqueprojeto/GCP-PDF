@@ -160,7 +160,7 @@ export function usePinchZoom(_host: React.RefObject<HTMLElement | null>, zoom: n
  * fonts as the desktop's on-page editor.
  */
 const stop = (e: React.SyntheticEvent) => e.stopPropagation();
-export function MobileTextSheet({ texts, busy, onCancel, onApply }: { texts: string[]; busy: boolean; onCancel: () => void; onApply: (texts: string[]) => void }) {
+export function MobileTextSheet({ texts, busy, onCancel, onDelete, onApply }: { texts: string[]; busy: boolean; onCancel: () => void; onDelete: () => void; onApply: (texts: string[]) => void }) {
   const [values, setValues] = useState(texts);
   const changed = values.some((v, i) => v !== texts[i]);
   return (
@@ -171,7 +171,7 @@ export function MobileTextSheet({ texts, busy, onCancel, onApply }: { texts: str
       <div className="m-sheet m-text-sheet open" role="dialog" aria-label={translateUi("Editar texto do PDF")}>
         <div className="m-sheet-handle" />
         <div className="m-sheet-title"><strong>{translateUi("Editar texto do PDF")}</strong><button className="m-icon" aria-label={translateUi("Fechar")} disabled={busy} onClick={onCancel}><X size={20} /></button></div>
-        <p className="m-text-hint">{translateUi("A fonte, o tamanho e a cor do PDF são mantidos. Se o texto não couber, a letra é reduzida um pouco.")}</p>
+        <p className="m-text-hint">{translateUi("A fonte, o tamanho e a cor do PDF são mantidos. O espaço cresce com o texto; a letra só diminui um pouco se não houver lugar na página.")}</p>
         <div className="m-text-fields">
           {values.map((value, i) => (
             <textarea key={i} value={value} rows={Math.min(8, Math.max(2, value.split("\n").length + 1))} autoFocus={i === 0} disabled={busy}
@@ -179,6 +179,7 @@ export function MobileTextSheet({ texts, busy, onCancel, onApply }: { texts: str
           ))}
         </div>
         <div className="m-text-actions">
+          <button className="button secondary danger" disabled={busy} onClick={onDelete}>{translateUi("Excluir texto")}</button>
           <button className="button secondary" disabled={busy} onClick={onCancel}>{translateUi("Cancelar")}</button>
           <button className="button primary" disabled={busy || !changed} onClick={() => onApply(values)}>{busy ? translateUi("Aplicando no PDF…") : translateUi("Aplicar")}</button>
         </div>

@@ -43,7 +43,7 @@ function parseObject(raw: PageObject, pages: Set<string>, assets: Map<string, st
    if((raw.quote!==undefined&&(typeof raw.quote!=='string'||raw.quote.length>20000))||(raw.anchor!==undefined&&(!Array.isArray(raw.anchor)||raw.anchor.length>2000)))fail();
    for(const r of raw.anchor??[])box(r);
    return {...raw,...(raw.anchor?{anchor:raw.anchor.map(r=>({x:r.x,y:r.y,width:r.width,height:r.height}))}:{})};
-  case 'text': box(raw); if (typeof raw.text !== 'string' || raw.text.length > MAX_OBJECT_TEXT || !finite(raw.size) || raw.size < 4 || raw.size > 400 || !HEX.test(raw.color) || typeof raw.font !== 'string' || !raw.font.trim() || raw.font.length > 120 || !['left', 'center', 'right'].includes(raw.align) || !finite(raw.rotation)) fail();
+  case 'text': box(raw); if (typeof raw.text !== 'string' || raw.text.length > MAX_OBJECT_TEXT || !finite(raw.size) || raw.size < 4 || raw.size > 400 || !HEX.test(raw.color) || typeof raw.font !== 'string' || !raw.font.trim() || raw.font.length > 120 || !['left', 'center', 'right', 'justify'].includes(raw.align) || !finite(raw.rotation)) fail();
    return {id: raw.id, page: raw.page, kind: 'text', x: raw.x, y: raw.y, width: raw.width, height: raw.height, text: raw.text, size: raw.size, color: raw.color, font: raw.font, bold: !!raw.bold, italic: !!raw.italic, align: raw.align, rotation: raw.rotation};
   case 'image': box(raw); if (!assets.has(raw.asset) || !finite(raw.rotation)) fail();
    return {id: raw.id, page: raw.page, kind: 'image', x: raw.x, y: raw.y, width: raw.width, height: raw.height, asset: raw.asset, rotation: raw.rotation};

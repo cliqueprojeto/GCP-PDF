@@ -1,14 +1,25 @@
+import {createHash} from 'node:crypto';
 import {spawn, type ChildProcessWithoutNullStreams} from 'node:child_process';
 import {mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
 import {privateDirectory} from './pdfcraft-sidecar';
 import type {ParagraphEdit} from '../shared/types';
+import {reflowText, softBreaks} from '../shared/reflow';
+import {planFit, type Box, type FitItem, type Measure, type Scene} from './text-fit';
 
 /** Paragraph/object positions as the engine reports them: points from the top-left of the page as
  * displayed with its own /Rotate. */
 export interface EngineParagraph {index: number; text: string; rect: [number, number, number, number]; size: number; font: string}
 export interface EngineImage {index: number; rect: [number, number, number, number]}
+/** What the page gives an edit: its free space, its own rotation and what to do when the text stays tight. */
+export interface EditSpace {scene: Scene; rotation: number; onCrowded?: () => void}
+/** The engine rewrites text with offsets in the page's own axes (up is positive); the app works in displayed
+ * points, right and down. */
+export function pageOffset(rotation: number, dx: number, dy: number) {
+ switch (((rotation % 360) + 360) % 360) { case 90: return {dx: dy, dy: dx}; case 180: return {dx: -dx, dy}; case 270: return {dx: -dy, dy: -dx}; default: return {dx, dy: -dy}; }
+}
+const sameBox = (a: unknown, b: Box, slack = .6) => Array.isArray(a) && a.length === 4 && a.every((v, i) => Math.abs(Number(v) - b[i]!) <= slack);
 type Open = {doc: number; file: string; used: number};
 const CALL_TIMEOUT = 60_000;
 const MAX_OPEN = 4;
@@ -26,26 +37,13 @@ export function lineRanges(text: string, lines: {line: number; charSpacing: numb
  });
  return out;
 }
-/** Whether a rewritten paragraph may be applied. The guard exists for text that wraps by accident (the
- * engine's font being a little wider than the preview) and would run over what is below; lines the user
- * typed on purpose are theirs to add, each allowed its own height. Heights in points. */
-export function draftFits(source: {height: number; lines: number; size: number}, draft: {height: number; lines: number}) {
- const added = Math.max(0, draft.lines - source.lines);
- return draft.height <= source.height + Math.max(2, source.height * .4) + added * source.size * 1.5;
-}
-/** When rewritten text would not fit its original space, the gentlest adjustment that makes it fit, as a
- * typesetter would: a slightly smaller size (never below 90 %), measured with the engine's own metrics for
- * each try. Null when nothing fits. */
-export async function autoFit(measure: (extra: {size?: number; scale?: number}) => Promise<{height: number} | null>, source: {height: number; lines: number; size: number}, lines: number, current: {size: number; scale: number}): Promise<{size?: number; scale?: number} | null> {
- // The engine's layout measures size and width (not horizontal scale): only sizes it can verify are tried.
- const tries: {size?: number; scale?: number}[] = [{}, {size: Math.round(current.size * 0.95 * 10) / 10}, {size: Math.round(current.size * 0.9 * 10) / 10}];
- for (const extra of tries) {
-  const draft = await measure(extra);
-  if (draft && draftFits(source, {height: draft.height, lines})) return extra;
- }
- return null;
-}
 const lineCount = (text: unknown) => (typeof text === 'string' ? text.replace(/\n+$/, '').split('\n').length : 1);
+/** Tells whether a selection still points at the same things. It comes from what the page holds, not from the
+ * engine's own counter, which starts again whenever a file is reopened: after Undo, for instance. */
+function pageStamp(list: any): number {
+ const seen = (list?.objects ?? []).map((o: any) => [o.kind, o.index, ...(Array.isArray(o.rect) ? o.rect.map((v: number) => Math.round(v)) : [])].join(',')).join(';');
+ return parseInt(createHash('sha256').update(seen).digest('hex').slice(0, 12), 16);
+}
 export class PdfCraftSession {
  private child?: ChildProcessWithoutNullStreams;
  private root?: string;
@@ -144,96 +142,148 @@ export class PdfCraftSession {
    const [paragraphs, objects] = await Promise.all([this.call('text_paragraphs', {doc: entry.doc, page: page + 1}), this.call('object_list', {doc: entry.doc, page: page + 1})]);
    const rect = (value: unknown): [number, number, number, number] => { if (!Array.isArray(value) || value.length !== 4 || value.some(n => typeof n !== 'number' || !Number.isFinite(n))) throw new Error('O motor retornou uma posição inválida.'); return value as [number, number, number, number]; };
    return {
-    generation: Number(objects?.generation ?? 0),
+    generation: pageStamp(objects),
     paragraphs: (paragraphs?.paragraphs ?? []).map((p: any): EngineParagraph => ({index: Number(p.paragraph) - 1, text: String(p.editor_text ?? p.text ?? ''), rect: rect(p.rect), size: Number(p.size) || 12, font: String(p.font ?? '')})),
     images: (objects?.objects ?? []).filter((o: any) => o.kind === 'image').map((o: any): EngineImage => ({index: Number(o.index), rect: rect(o.rect)})),
    };
   });
  }
- editParagraph(base: string, bytes: () => Uint8Array, page: number, edit: ParagraphEdit & {dy?: number}) {
+ /** Rewrites one paragraph, or the paragraphs of one visual block. The space grows with the text; `dx` and
+  * `dy` are displayed points, right and down. */
+ editParagraph(base: string, bytes: () => Uint8Array, page: number, edit: ParagraphEdit, space: EditSpace) {
   return this.serial(async () => {
-   const entry = await this.document(base, bytes);
-   if(edit.members) {
-    const current=await this.call('object_list',{doc:entry.doc,page:page+1});
-    if(current.generation!==edit.generation)throw new Error('A página mudou desde a seleção. Selecione o bloco novamente.');
-    const original=await this.call('text_paragraphs',{doc:entry.doc,page:page+1});
-    // All member rewrites happen in a disposable copy. A refusal midway cannot contaminate the
-    // persistent source session or the next retry; the store accepts one revision for the whole block.
-    const saved=await this.copy(bytes(),async({doc,output,call})=>{
-     const listed=await call('text_paragraphs',{doc,page:page+1});
-     const planned=edit.members!.map(member=>{
-      const source=listed.paragraphs?.find((p:any)=>Number(p.paragraph)===member.paragraph+1);
-      const expected=original.paragraphs?.find((p:any)=>Number(p.paragraph)===member.paragraph+1);
-      if(!source||!expected||(source.editor_text??source.text)!==(expected.editor_text??expected.text)||JSON.stringify(source.rect)!==JSON.stringify(expected.rect))throw new Error('O bloco mudou. Selecione o texto novamente.');
-      const args:Record<string,unknown>={doc,page:page+1,paragraph:member.paragraph+1};
-      for(const key of ['size','bold','italic','underline','color','align','font','dx','dy'] as const)if(edit[key]!==undefined)args[key]=edit[key];
-      if(edit.lineSpacing!==undefined)args.line_spacing=edit.lineSpacing;
-      if(edit.charSpacing!==undefined)args.char_spacing=edit.charSpacing;
-      if(member.text!==undefined)args.text=member.text;
-      if(member.width!==undefined)args.width=member.width;
-      // Untouched members stay byte-identical: spacing only travels with a rewrite.
-      if(member.text!==undefined||member.width!==undefined){if(member.charSpacing!==undefined)args.char_spacing=member.charSpacing;if(member.scale!==undefined)args.scale=member.scale*100;}
-      return args;
-     });
-     for(const args of planned)if(args.text!==undefined||args.width!==undefined||args.size!==undefined){
-      const expected=original.paragraphs?.find((p:any)=>Number(p.paragraph)===args.paragraph);
-      const measure=async(extra:{size?:number;scale?:number})=>{
-       const layout=await call('text_edit_layout',{doc,page:page+1,paragraph:args.paragraph,...(args.text!==undefined?{text:args.text}:{}),...(args.width!==undefined?{width:args.width}:{}),...(extra.size!==undefined||args.size!==undefined?{size:extra.size??args.size}:{}),...(extra.scale!==undefined?{scale:extra.scale}:{})});
-       const a=layout.source_rect,b=layout.draft_rect;
-       if(!Array.isArray(a)||!Array.isArray(b)||a.length!==4||b.length!==4||![...a,...b].every(Number.isFinite))throw new Error('Não foi possível conferir o espaço do texto. O PDF foi preservado.');
-       sourceHeight=Math.abs(a[3]-a[1]);return {height:Math.abs(b[3]-b[1])};
-      };
-      let sourceHeight=0;await measure({});
-      const fit=await autoFit(measure,{height:sourceHeight,lines:lineCount(expected?.editor_text??expected?.text),size:Number(expected?.size)||12},args.text!==undefined?lineCount(args.text):lineCount(expected?.editor_text??expected?.text),{size:Number(args.size??expected?.size)||12,scale:Number(args.scale)||100});
-      if(!fit)throw new Error('O texto ultrapassaria o espaço original dentro do bloco, mesmo com a letra um pouco menor. Aumente a largura pela alça lateral ou reduza o texto. O PDF foi preservado.');
-      Object.assign(args,fit);
-     }
-     for(const args of planned.reverse())if(Object.keys(args).length>3)await call('text_edit',args);
-     await call('doc_save',{doc,path:output});
-    });
-    if(!saved.bytes)throw new Error('Não foi possível salvar o bloco. O PDF foi preservado.');
-    // Do not rekey the untouched persistent document to the edited bytes.
-    await this.call('doc_close',{doc:entry.doc,discard_changes:true});
-    this.open.delete(base);
-    await rm(path.join(this.root!,entry.file),{force:true}).catch(()=>{});
-    return saved.bytes;
-   }
-   const args: Record<string, unknown> = {doc: entry.doc, page: page + 1, paragraph: edit.paragraph + 1};
-   for (const key of ['text', 'size', 'bold', 'italic', 'underline', 'color', 'align', 'font', 'dx', 'dy', 'width'] as const) if (edit[key] !== undefined) args[key] = edit[key];
-   // The engine rewrites tracked or scaled text with neither unless told: keep what the page printed.
-   if (edit.charSpacing !== undefined) args.char_spacing = edit.charSpacing;
-   if (edit.scale !== undefined) args.scale = edit.scale * 100;
-   if (edit.lineSpacing !== undefined) args.line_spacing = edit.lineSpacing;
-   if (edit.trackedLines?.length && typeof edit.text === 'string') args.ranges = lineRanges(edit.text, edit.trackedLines);
-   // Measure with the engine's font metrics before mutation. Refuse accidental reflow into
-   // neighbouring content instead of committing a taller paragraph and losing the user's layout.
-   if (edit.text !== undefined && edit.font === undefined) {
-    const listed=await this.call('text_paragraphs',{doc:entry.doc,page:page+1}).catch(()=>undefined),current=listed?.paragraphs?.find((p:any)=>Number(p.paragraph)===edit.paragraph+1);
-    let sourceHeight:number|null=null;
-    const measure=async(extra:{size?:number;scale?:number})=>{
-     const layout = await this.call('text_edit_layout', {doc: entry.doc, page: page + 1, paragraph: edit.paragraph + 1, text: edit.text, ...(edit.width !== undefined ? {width: edit.width} : {}), ...(extra.size !== undefined || edit.size !== undefined ? {size: extra.size ?? edit.size} : {}), ...(extra.scale !== undefined ? {scale: extra.scale} : args.scale !== undefined ? {scale: args.scale} : {})});
-     const source=layout?.source_rect,draft=layout?.draft_rect;
-     if(!(Array.isArray(source)&&source.length===4&&Array.isArray(draft)&&draft.length===4&&[...source,...draft].every(Number.isFinite)))return null;
-     sourceHeight=Math.abs(source[3]-source[1]);return {height:Math.abs(draft[3]-draft[1])};
-    };
-    const first=await measure({});
-    if(first&&sourceHeight!==null){
-     const fit=await autoFit(async extra=>Object.keys(extra).length?measure(extra):first,{height:sourceHeight,lines:lineCount(current?.editor_text??current?.text),size:Number(current?.size)||12},lineCount(edit.text),{size:Number(edit.size??current?.size)||12,scale:Number(args.scale)||100});
-     if(!fit)throw new Error('O texto criaria novas linhas fora da caixa original, mesmo com a letra um pouco menor. Aumente a largura pela alça lateral ou reduza o texto. O PDF foi preservado.');
-     Object.assign(args,fit);
+   const entry = await this.document(base, bytes), at = {doc: entry.doc, page: page + 1};
+   const [listed, objects] = await Promise.all([this.call('text_paragraphs', at), this.call('object_list', at)]);
+   if (edit.members && pageStamp(objects) !== edit.generation) throw new Error('A página mudou desde a seleção. Selecione o bloco novamente.');
+   const members = edit.members ?? [{paragraph: edit.paragraph, dx: undefined, align: undefined, text: edit.text, width: edit.width, charSpacing: edit.charSpacing, scale: edit.scale}];
+   const plans = members.map(member => {
+    const source = listed.paragraphs?.find((p: any) => Number(p.paragraph) === member.paragraph + 1);
+    if (!source || !Array.isArray(source.rect) || source.rect.length !== 4 || !source.rect.every(Number.isFinite)) throw new Error('O bloco mudou. Selecione o texto novamente.');
+    const original = String(source.editor_text ?? source.text ?? ''), args: Record<string, unknown> = {};
+    for (const key of ['size', 'bold', 'italic', 'underline', 'color', 'align', 'font'] as const) if (edit[key] !== undefined) args[key] = edit[key];
+    if (edit.lineSpacing !== undefined) args.line_spacing = edit.lineSpacing;
+    if (edit.charSpacing !== undefined) args.char_spacing = edit.charSpacing;
+    const tracked = !edit.members && typeof edit.text === 'string' ? edit.trackedLines ?? [] : [];
+    if (member.text !== undefined) args.text = tracked.length ? member.text : reflowText(original, member.text);
+    // A new width, or justifying, makes the whole paragraph flow again, not only its printed rows.
+    else if (member.width !== undefined || edit.align === 'justify') {
+     const flowed = reflowText(original, original);
+     // The engine keeps the printed rows while the words are the same; a final break, which leaves no trace, frees them.
+     if (flowed !== original) args.text = `${flowed}\n`;
     }
+    if (member.width !== undefined) args.width = member.width;
+    if (member.align !== undefined && args.align === undefined) args.align = member.align;
+    const edited = Object.keys(args).length > 0;
+    // The engine rewrites tracked or scaled text with neither unless told: keep what the page printed.
+    // Untouched members stay byte-identical: spacing only travels with a rewrite.
+    if (edited || !edit.members) {
+     if (member.charSpacing !== undefined && edit.charSpacing === undefined) args.char_spacing = member.charSpacing;
+     if (member.scale !== undefined) args.scale = member.scale * 100;
+    }
+    if (tracked.length) args.ranges = lineRanges(String(args.text), tracked);
+    return {number: member.paragraph + 1, source, original, args, edited: Object.keys(args).length > 0, box: source.rect as Box, dx: (edit.dx ?? 0) + (member.dx ?? 0), dy: edit.dy ?? 0};
+   });
+   const items = plans.map((p): FitItem => ({key: p.number, size: Number(p.args.size ?? p.source.size) || 12, lines: lineCount(p.original), flows: softBreaks(p.original.replace(/\n+$/, '').split('\n')).length > 0, edited: p.edited,
+    box: [p.box[0] + p.dx, p.box[1] + p.dy, p.box[2] + p.dx, p.box[3] + p.dy],
+    ...(p.args.width !== undefined ? {width: Number(p.args.width)} : {}), ...(edit.size !== undefined ? {fixedSize: true} : {}), ...(p.args.align !== undefined ? {fixedAnchor: true} : {})}));
+   const numbers = new Set(plans.map(p => p.number));
+   const others = [...(listed.paragraphs ?? []).filter((p: any) => !numbers.has(Number(p.paragraph))), ...(objects.objects ?? []).filter((o: any) => o.kind !== 'text')]
+    .map((o: any) => o.rect).filter((r: any): r is Box => Array.isArray(r) && r.length === 4 && r.every(Number.isFinite));
+   // Measured with the engine's own font metrics, on the very text it will write.
+   const measure: Measure = async (key, extra) => {
+    const plan = plans.find(p => p.number === key)!, text = String(plan.args.text ?? plan.original), style: Record<string, unknown> = {};
+    for (const name of ['font', 'bold', 'italic', 'char_spacing', 'scale'] as const) if (plan.args[name] !== undefined) style[name] = plan.args[name];
+    const ranges = plan.args.ranges ?? (Object.keys(style).length && text ? [{range: [0, Buffer.byteLength(text, 'utf8')], ...style}] : undefined);
+    const size = extra.size ?? edit.size;
+    const layout = await this.call('text_edit_layout', {...at, paragraph: key, text, ...(extra.width !== undefined ? {width: extra.width} : {}), ...(size !== undefined ? {size} : {}), ...(ranges ? {ranges} : {})});
+    const draft = layout?.draft_rect;
+    if (!Array.isArray(draft) || draft.length !== 4 || !draft.every(Number.isFinite)) throw new Error('Não foi possível conferir o espaço do texto. O PDF foi preservado.');
+    return {width: Math.abs(draft[2] - draft[0]), height: Math.abs(draft[3] - draft[1])};
+   };
+   const fit = await planFit(items, others, space.scene, measure, edit.height !== undefined ? {bottom: Math.min(...items.map(i => i.box[1])) + edit.height} : {});
+   if (!fit) throw new Error('O texto ultrapassaria o fim da página, mesmo com a letra um pouco menor. Continue em outra página ou reduza o texto. O PDF foi preservado.');
+   const steps = plans.map(plan => {
+    const place = fit.placements.find(p => p.key === plan.number)!, dx = place.dx + plan.dx, dy = place.dy + plan.dy;
+    const args = {...plan.args, ...(place.width !== undefined ? {width: place.width} : {}), ...(place.size !== undefined ? {size: place.size} : {}), ...(place.align && plan.args.align === undefined ? {align: place.align} : {})} as Record<string, unknown>;
+    const shifted = Math.abs(dx) > .05 || Math.abs(dy) > .05;
+    if (plan.edited && shifted) Object.assign(args, pageOffset(space.rotation, dx, dy));
+    return {...plan, args, dx, dy, shifted};
+   });
+   const rewrites = steps.filter(s => s.edited), shifts = steps.filter(s => !s.edited && s.shifted);
+   if (!edit.members) {
+    try { await this.call('text_edit', {...at, paragraph: steps[0]!.number, ...steps[0]!.args}); }
+    catch (error) { throw new Error(`Não foi possível aplicar a edição: ${error instanceof Error ? error.message : error}`); }
+    const written = await this.commit(base, entry);
+    if (fit.crowded) space.onCrowded?.();
+    return written;
    }
-   try { await this.call('text_edit', args); }
-   catch (error) { throw new Error(`Não foi possível aplicar a edição: ${error instanceof Error ? error.message : error}`); }
-   return this.commit(base, entry);
+   // All member rewrites happen in a disposable copy. A refusal midway cannot contaminate the persistent
+   // source session or the next retry; the store accepts one revision for the whole block.
+   const write = (native: boolean) => this.copy(bytes(), async ({doc, save, call}) => {
+    const here = {doc, page: page + 1};
+    let current = await call('text_paragraphs', here);
+    for (const s of steps) {
+     const found = current.paragraphs?.find((p: any) => Number(p.paragraph) === s.number);
+     if (!found || String(found.editor_text ?? found.text) !== s.original || !sameBox(found.rect, s.box, .05)) throw new Error('O bloco mudou. Selecione o texto novamente.');
+    }
+    let numbered = rewrites.map(s => ({number: s.number, args: s.args}));
+    if (native && shifts.length) {
+     // Moving keeps the printed letters exactly as they are; the lowest goes first, into free space.
+     for (const s of [...shifts].sort((a, b) => b.box[1] - a.box[1])) {
+      const list = await call('object_list', here), target = list.objects?.find((o: any) => o.kind === 'text' && sameBox(o.rect, s.box));
+      if (!target) return false;
+      await call('object_move', {...here, generation: list.generation, objects: [{kind: 'text', index: target.index}], offset: [s.dx, s.dy]});
+     }
+     current = await call('text_paragraphs', here);
+     const again = rewrites.map(s => ({number: Number(current.paragraphs?.find((p: any) => String(p.editor_text ?? p.text) === s.original && sameBox(p.rect, s.box))?.paragraph), args: s.args}));
+     // Moved text may have joined another paragraph for the engine: rewrite in place instead.
+     if (again.some(s => !Number.isFinite(s.number))) return false;
+     numbered = again;
+    } else for (const s of shifts) {
+     const member = members.find(m => m.paragraph + 1 === s.number)!;
+     numbered.push({number: s.number, args: {...pageOffset(space.rotation, s.dx, s.dy), ...(member.charSpacing !== undefined ? {char_spacing: member.charSpacing} : {}), ...(member.scale !== undefined ? {scale: member.scale * 100} : {})}});
+    }
+    for (const s of numbered.sort((a, b) => b.number - a.number)) await call('text_edit', {...here, paragraph: s.number, ...s.args});
+    await save();
+    return true;
+   });
+   let saved = await write(true);
+   if (saved.result === false) saved = await write(false);
+   if (!saved.bytes) throw new Error('Não foi possível salvar o bloco. O PDF foi preservado.');
+   // Do not rekey the untouched persistent document to the edited bytes.
+   await this.call('doc_close', {doc: entry.doc, discard_changes: true});
+   this.open.delete(base);
+   await rm(path.join(this.root!, entry.file), {force: true}).catch(() => {});
+   if (fit.crowded) space.onCrowded?.();
+   return saved.bytes;
   });
  }
  moveObjects(base: string, bytes: () => Uint8Array, page: number, input: {generation: number; objects: {kind: 'text' | 'image'; index: number}[]; dx: number; dy: number}) {
   return this.serial(async () => {
    const entry = await this.document(base, bytes);
-   try { await this.call('object_move', {doc: entry.doc, page: page + 1, generation: input.generation, objects: input.objects, offset: [input.dx, input.dy]}); }
+   const list = await this.call('object_list', {doc: entry.doc, page: page + 1});
+   if (pageStamp(list) !== input.generation) throw new Error('A página mudou desde a seleção. Selecione o elemento novamente.');
+   try { await this.call('object_move', {doc: entry.doc, page: page + 1, generation: list.generation, objects: input.objects, offset: [input.dx, input.dy]}); }
    catch (error) { throw new Error(`Não foi possível mover: ${error instanceof Error ? error.message : error}`); }
    return this.commit(base, entry);
+  });
+ }
+ /** Takes whole paragraphs off the page. Everything else, frames and pictures included, stays where it is. */
+ removeText(base: string, bytes: () => Uint8Array, page: number, input: {generation: number; paragraphs: number[]}) {
+  return this.serial(async () => {
+   const entry = await this.document(base, bytes), at = {doc: entry.doc, page: page + 1};
+   const objects = await this.call('object_list', at);
+   if (pageStamp(objects) !== input.generation) throw new Error('A página mudou desde a seleção. Selecione o bloco novamente.');
+   const saved = await this.copy(bytes(), async ({doc, save, call}) => {
+    // From the last to the first: removing one renumbers those after it.
+    for (const index of [...input.paragraphs].sort((a, b) => b - a)) await call('text_edit', {doc, page: page + 1, paragraph: index + 1, text: ''});
+    await save();
+   }).catch((error) => { throw new Error(`Não foi possível excluir o texto: ${error instanceof Error ? error.message : error}`); });
+   if (!saved.bytes) throw new Error('Não foi possível excluir o texto. O PDF foi preservado.');
+   await this.call('doc_close', {doc: entry.doc, discard_changes: true});
+   this.open.delete(base);
+   await rm(path.join(this.root!, entry.file), {force: true}).catch(() => {});
+   return saved.bytes;
   });
  }
  /** Lays out an XFA form (as Acrobat would) and turns it into an ordinary PDF form with its values. */
@@ -301,15 +351,16 @@ export class PdfCraftSession {
  onCopy<T>(bytes: Uint8Array, run: (ctx: {doc: number; output: string; call: (name: string, args: Record<string, unknown>) => Promise<any>}) => Promise<T>) {
   return this.serial(()=>this.copy(bytes,run));
  }
- private async copy<T>(bytes: Uint8Array, run: (ctx: {doc: number; output: string; call: (name: string, args: Record<string, unknown>) => Promise<any>}) => Promise<T>) {
+ private async copy<T>(bytes: Uint8Array, run: (ctx: {doc: number; output: string; /** Appends the changes to the file, the only way the engine saves a signed PDF. */ save: () => Promise<void>; call: (name: string, args: Record<string, unknown>) => Promise<any>}) => Promise<T>) {
    await this.start();
    const input = `copia-${++this.files}.pdf`, output = `copia-${this.files}-saida.pdf`;
    await writeFile(path.join(this.root!, input), bytes, {flag: 'wx', mode: 0o600});
    let doc: number | undefined;
    try {
     doc = Number((await this.call('doc_open', {path: input}))?.doc);
-    const result = await run({doc, output, call: (name, args) => this.call(name, args)});
-    const written = await readFile(path.join(this.root!, output)).then(b => new Uint8Array(b)).catch(() => undefined);
+    let saved = output;
+    const result = await run({doc, output, save: async () => { await this.call('doc_save', {doc}); saved = input; }, call: (name, args) => this.call(name, args)});
+    const written = await readFile(path.join(this.root!, saved)).then(b => new Uint8Array(b)).catch(() => undefined);
     return {result, bytes: written};
    } finally {
     if (doc) await this.call('doc_close', {doc, discard_changes: true}).catch(() => {});

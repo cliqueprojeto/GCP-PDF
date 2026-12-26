@@ -12,7 +12,7 @@ Role até o meio de uma página, feche a aba e abra novamente pela lista de rece
 
 Em Editar › Editar tudo, clique em um texto, altere uma palavra e clique em uma área vazia ou em outra caixa. A mudança deve ser aplicada sem Ctrl+Enter. A barra de fontes deve permitir ajustar a formatação sem perder o texto digitado.
 
-Se a mudança criar linhas fora da caixa, o programa preserva o PDF e mantém o rascunho para corrigir. Aumente a largura pela alça lateral, reduza o texto ou pressione Esc para cancelar.
+A caixa cresce sozinha enquanto se digita: títulos para os lados, parágrafos para baixo, e as linhas seguintes do mesmo bloco descem junto. As oito alças ajustam o tamanho à mão e o ícone de setas move a caixa. A letra só diminui (até 90 %) quando não há espaço livre, e a edição só é recusada se o texto sair da página. Ao arrastar qualquer elemento aparecem guias de alinhamento; Shift trava o eixo, Alt desliga as guias e as setas do teclado movem um ponto por vez.
 
 ## Assinatura digital
 

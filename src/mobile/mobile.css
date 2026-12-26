@@ -276,7 +276,9 @@
 /* Touch: with Select or Edit, one finger scrolls the pages and two zoom (the app's pinch). Drawing tools keep
  * the page to themselves; objects and edit boxes still take their own drags. */
 .mobile .page-sheet.tool-select, .mobile .page-sheet.tool-edit { touch-action: pan-x pan-y; }
-.mobile .page-sheet [data-object-id], .mobile .page-sheet .source-box, .mobile .page-sheet .source-editor, .mobile .page-sheet [data-grip] { touch-action: none; }
+/* A finger that slides over text scrolls the page; held for a moment, it picks the text up. */
+.mobile .page-sheet .source-box.text { touch-action: pan-x pan-y; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.mobile .page-sheet [data-object-id], .mobile .page-sheet .source-box.image, .mobile .page-sheet .source-editor, .mobile .page-sheet [data-grip] { touch-action: none; }
 .mobile .canvas-scroll .page-column { will-change: auto; }
 
 /* Text selection bar: floats above the tools, leaves the page and the selection handles free. */

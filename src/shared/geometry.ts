@@ -71,3 +71,15 @@ export function fromPage(x:number,y:number,size:{width:number;height:number},rot
  const W=size.width*scale,H=size.height*scale,px=x*scale,py=y*scale;
  switch(((rotation%360)+360)%360){case 90:return {x:H-py,y:px};case 180:return {x:W-px,y:H-py};case 270:return {x:py,y:W-px};default:return {x:px,y:py};}
 }
+export interface Guides {x?:number;y?:number}
+/** Pulls a dragged box to the edges and centres of what surrounds it (and of the page) when it comes within
+ * `reach` points, and says where to draw each guide. */
+export function snapMove(box:Rect,dx:number,dy:number,others:Rect[],page:{width:number;height:number},reach:number):{dx:number;dy:number;guides:Guides}{
+ const near=(start:number,length:number,offset:number,marks:number[])=>{
+  let best=reach,by=0,at:number|undefined;
+  for(const part of [0,length/2,length])for(const mark of marks){const gap=mark-(start+offset+part);if(Math.abs(gap)<best){best=Math.abs(gap);by=gap;at=mark;}}
+  return {by,at};
+ };
+ const x=near(box.x,box.width,dx,[page.width/2,...others.flatMap(o=>[o.x,o.x+o.width/2,o.x+o.width])]),y=near(box.y,box.height,dy,[page.height/2,...others.flatMap(o=>[o.y,o.y+o.height/2,o.y+o.height])]);
+ return {dx:dx+x.by,dy:dy+y.by,guides:{...(x.at!==undefined?{x:x.at}:{}),...(y.at!==undefined?{y:y.at}:{})}};
+}

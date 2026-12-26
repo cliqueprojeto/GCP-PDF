@@ -20,6 +20,7 @@ test('blocks preserve native identities, cell boundaries, columns and ruling lin
  assert.equal(source[0]!.members,undefined,'grouping never mutates engine facts');
 });
 
+const space={scene:{width:600,height:800,walls:[],cells:[]},rotation:0};
 async function fixture(){const pdf=await PDFDocument.create(),font=await pdf.embedFont(StandardFonts.Helvetica),page=pdf.addPage([600,800]);
  page.drawText('Nome: Fulano',{x:40,y:700,size:10,font});page.drawText('CPF: 123',{x:40,y:660,size:10,font});page.drawText('Vizinho intacto',{x:300,y:700,size:10,font});return pdf.save();}
 test('real engine saves a grouped edit once; failed drafts leave the session reusable',{skip:!existsSync(executable)},async()=>{
@@ -28,14 +29,14 @@ test('real engine saves a grouped edit once; failed drafts leave the session reu
   const listed=await engine.objects('original',()=>bytes,0),parts=listed.paragraphs.filter(p=>p.rect[0]<100);
   assert.equal(parts.length,2);
   const members=parts.map(p=>({paragraph:p.index,text:p.text.replace('Fulano','Bruno').replace('123','456')}));
-  const changed=await engine.editParagraph('original',()=>bytes,0,{paragraph:parts[0]!.index,generation:listed.generation,members});
+  const changed=await engine.editParagraph('original',()=>bytes,0,{paragraph:parts[0]!.index,generation:listed.generation,members},space);
   assert.match(await extractDocumentText(changed),/Nome: Bruno/);assert.match(await extractDocumentText(changed),/CPF: 456/);assert.match(await extractDocumentText(changed),/Vizinho intacto/);
   engine.rekey('original','changed');
   const next=await engine.objects('changed',()=>changed,0);
-  await assert.rejects(engine.editParagraph('changed',()=>changed,0,{paragraph:0,generation:next.generation+1,members}),/página mudou/);
+  await assert.rejects(engine.editParagraph('changed',()=>changed,0,{paragraph:0,generation:next.generation+1,members},space),/página mudou/);
   const nextParts=next.paragraphs.filter(p=>p.rect[0]<100);
-  await assert.rejects(engine.editParagraph('changed',()=>changed,0,{paragraph:nextParts[0]!.index,generation:next.generation,members:nextParts.map(p=>({paragraph:p.index,text:'Longo '.repeat(1000),width:30}))}),/ultrapassaria/);
-  const retry=await engine.editParagraph('changed',()=>changed,0,{paragraph:nextParts[0]!.index,generation:next.generation,members:nextParts.map(p=>({paragraph:p.index,text:p.text.replace('Bruno','Maria')}))});
+  await assert.rejects(engine.editParagraph('changed',()=>changed,0,{paragraph:nextParts[0]!.index,generation:next.generation,members:nextParts.map(p=>({paragraph:p.index,text:'Longo '.repeat(1000),width:30}))},space),/ultrapassaria/);
+  const retry=await engine.editParagraph('changed',()=>changed,0,{paragraph:nextParts[0]!.index,generation:next.generation,members:nextParts.map(p=>({paragraph:p.index,text:p.text.replace('Bruno','Maria')}))},space);
   assert.match(await extractDocumentText(retry),/Nome: Maria/);assert.doesNotMatch(await extractDocumentText(retry),/Longo/);
  }finally{await engine.dispose();}
 });

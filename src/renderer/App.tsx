@@ -35,7 +35,8 @@ import { Markdown } from "./Markdown";
 import { DEFAULT_STYLE, uid, type Style, type Tool } from "./editor";
 import { loadAsset, loadPage, pageGeometry, releaseBases } from "./pdf";
 import { DocumentToolDialog, type DocumentToolKind } from "./DocumentTools";
-import { commitPendingParagraph, pendingParagraphEdit, paragraphSpacing, type PageMenu, type SourceSelection } from "./PageView";
+import { type PageMenu, type SourceSelection } from "./PageView";
+import { commitPendingParagraph, pendingParagraphEdit, paragraphSpacing, unturn } from "./SourceTextEditor";
 import { cloneObjects, copyable } from "../shared/object-clipboard";
 import { objectBounds, translateObject } from "../shared/geometry";
 import { Home, useRecentFiles, fileKey } from "./Home";
@@ -514,7 +515,7 @@ export default function App() {
     formatParagraph: (patch) => {
       if (!active || !sourceSelection) return;
       const target = sourceSelection, draft = pendingParagraphEdit();
-      void perform(async () => {await window.gcp.editParagraph(active.id, target.page, { paragraph: target.paragraph.index, ...draft, ...(target.paragraph.members?{generation:target.generation}:paragraphSpacing(target.paragraph)), ...patch });setSourceSelection(null);}, "Aplicando formatação…");
+      void perform(async () => {await window.gcp.editParagraph(active.id, target.page, { paragraph: target.paragraph.index, ...draft, ...(draft.members?{generation:target.generation}:paragraphSpacing(target.paragraph)), ...patch });setSourceSelection(null);}, "Aplicando formatação…");
     },
   };
   const organize: OrganizeActions = {
@@ -643,6 +644,9 @@ export default function App() {
       const typing = target?.closest('input,textarea,select,[contenteditable="true"]');
       if (event.key === "Escape" && !typing) { dragEndInside.current = true; setReading(false);void window.gcp.setFullscreen(false);setTool({ kind: "select" }); return; }
       if ((event.key === "Delete" || event.key === "Backspace") && !typing && !target?.closest(".thumbnails-scroll,.organize-grid") && selectedObjectsRef.current.size) { event.preventDefault(); deleteRef.current(); return; }
+      // Arrows nudge the selected objects one point (Shift: 10), as seen on the screen.
+      const arrow = ({ ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] } as Record<string, [number, number]>)[event.key];
+      if (arrow && !typing && !event.defaultPrevented && !event.ctrlKey && !event.metaKey && !event.altKey && !target?.closest('.thumbnails-scroll,.organize-grid,[role="dialog"],[role="menu"],[role="slider"]') && selectedObjectsRef.current.size) { event.preventDefault(); nudgeRef.current(arrow[0] * (event.shiftKey ? 10 : 1), arrow[1] * (event.shiftKey ? 10 : 1)); return; }
       if (event.key === "F11" && !typing) { event.preventDefault(); void window.gcp.setFullscreen(); return; }
 
       if(event.defaultPrevented)return;
@@ -678,6 +682,23 @@ export default function App() {
   objectKeyRef.current = (key) => key === "d" ? duplicateObjects() : copyObjects(key === "x");
   const selectedObjectsRef = useRef(selectedObjects), deleteRef = useRef(() => deleteObjects()), pageKeyRef = useRef((_key: string, _shift: boolean) => {});
   pageKeyRef.current = (key, shift) => { if (key === "delete") actions.deletePages(); else if (key === "c") pageTools.copy(false); else if (key === "x") pageTools.copy(true); else pageTools.paste(!shift); };
+  const nudgeRef = useRef((_dx: number, _dy: number) => {}), nudgeState = useRef({ dx: 0, dy: 0, busy: false }), nudgeApply = useRef(async () => {});
+  // Held keys add up while the previous step is being applied, so none is lost and the history stays short.
+  nudgeRef.current = (dx, dy) => {
+    const state = nudgeState.current; state.dx += dx; state.dy += dy;
+    if (state.busy) return;
+    state.busy = true;
+    const step = () => setTimeout(() => void nudgeApply.current().catch(onError).finally(() => { if (state.dx || state.dy) step(); else state.busy = false; }), 90);
+    step();
+  };
+  nudgeApply.current = async () => {
+    const { dx, dy } = nudgeState.current; nudgeState.current.dx = 0; nudgeState.current.dy = 0;
+    if (!active) return;
+    for (const object of selectionObjects) {
+      const ref = active.pages.find((p) => p.id === object.page), by = unturn(dx, dy, ref ? (pageGeometry(ref)?.rotation ?? 0) + ref.rotate : 0);
+      await operation({ type: "update-object", object: translateObject(object, by.dx, by.dy) });
+    }
+  };
   selectedObjectsRef.current = selectedObjects; deleteRef.current = () => deleteObjects();
 
   async function pageDrop(event: React.DragEvent, index: number) {
@@ -802,6 +823,18 @@ export default function App() {
     window.addEventListener("gcp-selection-cleared", cleared);
     return () => window.removeEventListener("gcp-selection-cleared", cleared);
   }, []);
+  // What the active tool expects. It lives in the status bar: a row above the page would push the page down
+  // every time it came and went. On phones it floats over the page.
+  const toolHint = (<>
+      {tool.kind === "stamp" && (
+        <div className="tool-hint"><span className="pulse-dot" />{" "}{translateUi("Clique na página para aplicar “")}{tool.name}{translateUi("” ou arraste para definir o tamanho.")}{" "}<button className="text-button" onClick={() => setTool({ kind: "select" })}>{translateUi("Concluir")}{" "}<Check size={14} /></button></div>
+      )}
+      {tool.kind === "sign-place" && <div className="tool-hint"><span className="pulse-dot" />{" "}{translateUi(compact ? "Toque na página para ver o carimbo no lugar; toque nele para assinar." : "Mova o carimbo até o local desejado e clique para assinar. Esc cancela.")}{" "}<button className="text-button" onClick={() => { setPlaced(null); setTool({ kind: "select" }); }}>{translateUi("Cancelar")}</button></div>}
+      {(tool.kind === "field" || tool.kind === "sign-area") && <div className="tool-hint"><span className="pulse-dot" /> {tool.kind === "field" ? translateUi("Clique ou arraste na página para criar o campo.") : translateUi("Arraste na página a área onde o carimbo da assinatura digital vai aparecer.")} <button className="text-button" onClick={() => { setHelpTopic(tool.kind === "field" ? "formularios" : "assinatura"); setModal("help"); }}><HelpCircle size={13} />{" "}{translateUi("Como usar")}</button><button className="text-button" onClick={() => setTool({ kind: "select" })}>{translateUi("Concluir")}{" "}<Check size={14} /></button></div>}
+      {tool.kind === "markup" && <div className="tool-hint"><span className="pulse-dot" />{" "}{translateUi("Selecione o texto com o mouse para")}{" "}{tool.style === "highlight" ? translateUi("destacar") : tool.style === "underline" ? translateUi("sublinhar") : translateUi("tachar")}{translateUi(". Em áreas sem texto, arraste um retângulo.")}{" "}<button className="text-button" onClick={() => setTool({ kind: "select" })}>{translateUi("Concluir")}{" "}<Check size={14} /></button></div>}
+      {tool.kind === "edit" && sourceSelection && !compact && <div className="tool-hint"><span className="pulse-dot" /> <span className="tool-hint-text">{translateUi("Edite o texto na página · Ctrl+Enter aplica · Esc cancela · arraste o ícone para mover")}</span></div>}
+      {tool.kind === "edit" && !sourceSelection && <div className="tool-hint"><span className="pulse-dot" />{" "}{translateUi(compact ? "Toque em um texto para editar; segure e arraste para mover." : "Clique em um texto para editar; arraste textos e imagens para mover; Delete exclui o item selecionado.")}{" "}<button className="text-button" onClick={() => { setHelpTopic("editar"); setModal("help"); }}><HelpCircle size={13} />{" "}{translateUi("Como usar")}</button><button className="text-button" onClick={() => setTool({ kind: "select" })}>{translateUi("Concluir")}{" "}<Check size={14} /></button></div>}
+  </>);
   return (
     <div
       className={`application ${compact ? "compact" : ""} ${showHome ? "at-home" : ""} ${resizing ? "resizing" : ""} ${reading ? "reading" : ""} ribbon-${ribbonMode}`}
@@ -941,13 +974,7 @@ export default function App() {
           <button className="new-tab" aria-label={translateUi("Abrir documento")} title={translateUi("Abrir documento · Ctrl+O")} onClick={actions.open}><Plus size={18} /></button>
         </div>
       </div>
-      {tool.kind === "stamp" && (
-        <div className="tool-hint"><span className="pulse-dot" />{" "}{translateUi("Clique na página para aplicar “")}{tool.name}{translateUi("” ou arraste para definir o tamanho.")}{" "}<button className="text-button" onClick={() => setTool({ kind: "select" })}>{translateUi("Concluir")}{" "}<Check size={14} /></button></div>
-      )}
-      {tool.kind === "sign-place" && <div className="tool-hint"><span className="pulse-dot" />{" "}{translateUi(compact ? "Toque na página para ver o carimbo no lugar; toque nele para assinar." : "Mova o carimbo até o local desejado e clique para assinar. Esc cancela.")}{" "}<button className="text-button" onClick={() => { setPlaced(null); setTool({ kind: "select" }); }}>{translateUi("Cancelar")}</button></div>}
-      {(tool.kind === "field" || tool.kind === "sign-area") && <div className="tool-hint"><span className="pulse-dot" /> {tool.kind === "field" ? translateUi("Clique ou arraste na página para criar o campo.") : translateUi("Arraste na página a área onde o carimbo da assinatura digital vai aparecer.")} <button className="text-button" onClick={() => { setHelpTopic(tool.kind === "field" ? "formularios" : "assinatura"); setModal("help"); }}><HelpCircle size={13} />{" "}{translateUi("Como usar")}</button><button className="text-button" onClick={() => setTool({ kind: "select" })}>{translateUi("Concluir")}{" "}<Check size={14} /></button></div>}
-      {tool.kind === "markup" && <div className="tool-hint"><span className="pulse-dot" />{" "}{translateUi("Selecione o texto com o mouse para")}{" "}{tool.style === "highlight" ? translateUi("destacar") : tool.style === "underline" ? translateUi("sublinhar") : translateUi("tachar")}{translateUi(". Em áreas sem texto, arraste um retângulo.")}{" "}<button className="text-button" onClick={() => setTool({ kind: "select" })}>{translateUi("Concluir")}{" "}<Check size={14} /></button></div>}
-      {tool.kind === "edit" && !sourceSelection && <div className="tool-hint"><span className="pulse-dot" />{" "}{translateUi("Clique em um bloco de texto para editá-lo na página. Arraste imagens para movê-las.")}{" "}<button className="text-button" onClick={() => { setHelpTopic("editar"); setModal("help"); }}><HelpCircle size={13} />{" "}{translateUi("Como usar")}</button><button className="text-button" onClick={() => setTool({ kind: "select" })}>{translateUi("Concluir")}{" "}<Check size={14} /></button></div>}
+      {compact && toolHint}
       <div className="workbench">
         <nav className="rail" aria-label={translateUi("Painéis do documento")}>
           <IconButton title={translateUi("Miniaturas das páginas")} active={panel === "pages" && sideOpen} onClick={() => (panel === "pages" ? setSideOpen(!sideOpen) : showPanel("pages"))}><Files size={20} /></IconButton>
@@ -1206,6 +1233,7 @@ export default function App() {
         )}
       </div>
       <footer className="statusbar">
+        {!compact && toolHint}
         <div>
           <span className={`status-dot ${busy ? "working" : ""}`} />
           {busy ? translateUi(busy) : !ready ? translateUi("Preparando seu espaço…") : active ? <>{translateUi("Página {page} de {total} · {selected} selecionada(s)",{page:page+1,total:active.pageCount,selected:selectedPages.length})}{active.objects.length?translateUi(" · {count} anotação(ões)",{count:active.objects.length}):""}</> : translateUi("Pronto para começar")}

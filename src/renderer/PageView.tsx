@@ -6,18 +6,15 @@ import { FormLayer } from "./FormLayer";
 import { NativeAnnotations } from "./NativeAnnotations";
 import { NoteBubble, commentAuthor, type PdfNote } from "./Comments";
 import { SignaturePreview } from "./Security";
-import { fromPage, inkPath, measureLabel, objectBounds, pageTransform, resizeObject, shapePath, toPage, translateObject } from "../shared/geometry";
+import { fromPage, inkPath, measureLabel, objectBounds, pageTransform, resizeObject, shapePath, snapMove, type Guides, toPage, translateObject } from "../shared/geometry";
 import { loadAsset, loadBase, loadPage, pdfjs, displaySize, type PageGeometry } from "./pdf";
 import { linkAt, pageLinks, type PageLink } from "./links";
 import { uid, type Style, type Tool } from "./editor";
 import { createPortal } from "react-dom";
 import { MobileTextSheet } from "./MobileChrome";
+import { AlignGuides, SourceTextEditor, commitPendingParagraph, pendingParagraphEdit, paragraphSpacing, unturn, type PageText } from "./SourceTextEditor";
 
-export interface SourceSelection { page: string; paragraph: SourceParagraph; color: string; generation?:number; caret?: { x: number; y: number } }
-/** PDF.js text of the rendered page, kept so the paragraph editor can show the page's own embedded fonts. */
-interface PageText { items: { str: string; fontName: string; transform: number[]; width: number; hasEOL: boolean }[]; view: number[] }
-interface EditorRun { text: string; font: string; size: number; /** Letter spacing (points) of a tracked run. */ tracking?: number }
-interface EditorLine { runs: EditorRun[]; baseline: number; x: number; right: number }
+export interface SourceSelection { page: string; paragraph: SourceParagraph; color: string; generation?:number; /** Unrotated page points. */ caret?: { x: number; y: number } }
 /** Right click on the page. With selected text it also carries the line boxes of the passage and where a
  * comment icon on it would sit beside the text, so the menu can mark or comment exactly those words. */
 export interface PageMenu { x: number; y: number; page: string; point: Point; objectId?: string; text?: string; rects?: Rect[]; noteAt?: Point }
@@ -63,11 +60,11 @@ interface Props {
   onError: (error: unknown) => void;
 }
 type Drag =
-  | { kind: "move"; start: Point; ids: string[]; dx: number; dy: number; note?: string }
+  | { kind: "move"; start: Point; ids: string[]; dx: number; dy: number; note?: string; guides?: Guides }
   | { kind: "resize"; start: Point; id: string; handle: string; from: Rect; to: Rect }
   | { kind: "create"; start: Point; current: Point; points: Point[] }
   | { kind: "area"; start: Point; current: Point }
-  | { kind: "source"; start: Point; dx: number; dy: number; target: { kind: "text" | "image"; index: number; rect: Rect }; ghost?: string }
+  | { kind: "source"; start: Point; dx: number; dy: number; /** Where the click fell, when letting go without dragging edits the text. */ edit?: Point; moved?: boolean; target: { kind: "text" | "image"; index: number; rect: Rect }; ghost?: string; guides?: Guides }
   | { kind: "source-resize"; start: Point; index: number; handle: string; from: Rect; to: Rect };
 const FONTS: Record<string, string> = { sans: "Helvetica, Arial, sans-serif", serif: '"Times New Roman", Times, serif', mono: '"Courier New", Courier, monospace' };
 const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"];
@@ -107,6 +104,7 @@ function mergeLines(rects: Rect[]): Rect[] {
   }
   return out;
 }
+function union(rects: Rect[]): Rect { const x = Math.min(...rects.map((r) => r.x)), y = Math.min(...rects.map((r) => r.y)); return { x, y, width: Math.max(...rects.map((r) => r.x + r.width)) - x, height: Math.max(...rects.map((r) => r.y + r.height)) - y }; }
 function luminance(rgb: number[]) { return 0.2126 * rgb[0]! + 0.7152 * rgb[1]! + 0.0722 * rgb[2]!; }
 const hex = (rgb: number[]) => "#" + rgb.slice(0, 3).map((v) => v.toString(16).padStart(2, "0")).join("");
 
@@ -190,8 +188,24 @@ export function PageView(props: Props) {
   const [ghost, setGhost] = useState<Point | null>(null), [pickedImage, setPickedImage] = useState<number | null>(null), [imageMenu, setImageMenu] = useState<{ x: number; y: number; index: number; rect: Rect } | null>(null);
   const [source, setSource] = useState<SourceObjects | null>(null), [engineBusy, setEngineBusy] = useState(false);
   // A dropped picture stays where it was dropped until the engine returns the page's new objects.
-  const [dropped, setDropped] = useState<{ generation: number; index: number; dx: number; dy: number; ghost?: string } | null>(null);
-  useEffect(() => setDropped(null), [source]);
+  const [dropped, setDropped] = useState<{ generation: number; kind: "text" | "image"; index: number; dx: number; dy: number; ghost?: string } | null>(null);
+  // A picked text answers to the arrows and Delete. It is found again by its place, since an edit renumbers the page.
+  const [listing, setListing] = useState(0);
+  const [pickedText, setPickedText] = useState<number | null>(null), pickAt = useRef<Point | null>(null), [textMenu, setTextMenu] = useState<{ x: number; y: number; index: number } | null>(null);
+  const hold = useRef<{ x: number; y: number; timer: ReturnType<typeof setTimeout>; edit: () => void } | null>(null), carrying = useRef(false);
+  carrying.current = drag?.kind === "source";
+  useEffect(() => {
+    setDropped(null); setTextMenu(null);
+    const at = pickAt.current; pickAt.current = null;
+    setPickedText(at ? source?.paragraphs.find((p) => at.x >= p.rect.x && at.x <= p.rect.x + p.rect.width && at.y >= p.rect.y && at.y <= p.rect.y + p.rect.height)?.index ?? null : null);
+  }, [source]);
+  useEffect(() => { if (tool.kind !== "edit") setPickedText(null); }, [tool.kind]);
+  // While a text is being carried by a finger the page must not scroll under it.
+  useEffect(() => {
+    const node = outer.current, stay = (e: TouchEvent) => { if (carrying.current) e.preventDefault(); };
+    node?.addEventListener("touchmove", stay, { passive: false });
+    return () => { node?.removeEventListener("touchmove", stay); if (hold.current) clearTimeout(hold.current.timer); };
+  }, []);
   const display = displaySize(geometry, rotation, scale);
   const size = { width: geometry.width, height: geometry.height };
   useEffect(() => {
@@ -261,7 +275,9 @@ export function PageView(props: Props) {
     if (!task) { task = window.gcp.getSourceObjects(props.docId, pageRef.id); sourceCache.set(key, task);if(sourceCache.size>64)sourceCache.delete(sourceCache.keys().next().value!); task.catch(() => sourceCache.delete(key)); }
     void task.then((value) => alive && setSource(value)).catch((error) => alive && props.onError(error));
     return () => { alive = false; };
-  }, [tool.kind, near, pageRef.base, pageRef.src]);
+  }, [tool.kind, near, pageRef.base, pageRef.src, listing]);
+  /** After a refusal the page is read again, so the next try starts from what is really there. */
+  const readAgain = () => { sourceCache.delete(`${props.docId}:${pageRef.base}:${pageRef.src}`); setListing((n) => n + 1); };
 
   function pagePoint(e: { clientX: number; clientY: number }): Point {
     const rect = outer.current!.getBoundingClientRect();
@@ -423,6 +439,7 @@ export function PageView(props: Props) {
   }
   function onPointerDown(e: React.PointerEvent) {
     if (e.button !== 0) return;
+    setTextMenu(null);
     // On touch there is no hover preview: the first tap shows the stamp there, a tap on it signs.
     if (tool.kind === "sign-place" && e.pointerType === "touch") {
       const p = pagePoint(e), left = ghost ? Math.max(0, Math.min(size.width - tool.width, ghost.x - tool.width / 2)) : 0, top = ghost ? Math.max(0, Math.min(size.height - tool.height, ghost.y - tool.height / 2)) : 0;
@@ -454,10 +471,13 @@ export function PageView(props: Props) {
       const box = target.closest<HTMLElement>("[data-source]");
       const selected = props.sourceSelection;
       const selectedBox = box?.dataset.source?.split(":");
-      const stayingInText = selected?.page === pageRef.id && selectedBox?.[0] === "text" && Number(selectedBox[1]) === selected.paragraph.index && !target.closest("[data-grip]");
+      const stayingInText = selected?.page === pageRef.id && selectedBox?.[0] === "text" && Number(selectedBox[1]) === selected.paragraph.index;
       // A click on the page may not move browser focus. Commit before replacing the
       // selection, otherwise React removes the contentEditable before its blur runs.
-      if (selected && !stayingInText && !target.closest(".source-editor")) {
+      const untouched = !!selected && !Object.keys(pendingParagraphEdit()).some((key) => key !== "members") && !pendingParagraphEdit().members?.some((m) => m.text !== undefined || m.width !== undefined || m.dx !== undefined);
+      // Nothing changed in the open text: the next one answers at once, to a click or a drag.
+      if (selected && untouched && box && !stayingInText && !target.closest(".source-editor")) props.onSourceSelect(null);
+      else if (selected && !stayingInText && !target.closest(".source-editor")) {
         e.preventDefault();
         const next = selectedBox?.[0] === "text" ? source?.paragraphs.find((p) => p.index === Number(selectedBox[1])) : undefined;
         void commitPendingParagraph().then(async (applied) => {
@@ -465,24 +485,33 @@ export function PageView(props: Props) {
           if (next) {
             const fresh=await window.gcp.getSourceObjects(props.docId,pageRef.id),x=next.rect.x+next.rect.width/2,y=next.rect.y+next.rect.height/2;
             const paragraph=fresh.paragraphs.find(p=>x>=p.rect.x&&x<=p.rect.x+p.rect.width&&y>=p.rect.y&&y<=p.rect.y+p.rect.height);
-            props.onSourceSelect(paragraph?{page:pageRef.id,paragraph,generation:fresh.generation,color:paragraph.ink??sample(paragraph.rect).color,caret:{x:e.clientX,y:e.clientY}}:null);
+            props.onSourceSelect(paragraph?{page:pageRef.id,paragraph,generation:fresh.generation,color:paragraph.ink??sample(paragraph.rect).color,caret:point}:null);
           }
           else { props.onSourceSelect(null); setPickedImage(selectedBox?.[0] === "image" ? Number(selectedBox[1]) : null); }
         }).catch(props.onError);
         return;
       }
-      if (!box || !source) { if (!target.closest(".source-editor")) props.onSourceSelect(null); setPickedImage(null); return; }
+      if (!box || !source) { if (!target.closest(".source-editor")) props.onSourceSelect(null); setPickedImage(null); setPickedText(null); return; }
       const [kind, raw] = box.dataset.source!.split(":"), index = Number(raw);
       if (kind === "text") {
         const paragraph = source.paragraphs.find((p) => p.index === index)!;
-        if (target.closest("[data-grip]")) { e.preventDefault(); outer.current!.setPointerCapture(e.pointerId); setDrag({ kind: "source", start: point, dx: 0, dy: 0, target: { kind: "text", index: index + 1, rect: paragraph.rect } }); return; }
-        // Prevent the click from moving focus away from the editor that opens right now.
-        e.preventDefault();
-        if (props.sourceSelection?.paragraph.index !== index || props.sourceSelection.page !== pageRef.id) props.onSourceSelect({ page: pageRef.id, paragraph, generation:source.generation, color: paragraph.ink ?? sample(paragraph.rect).color, caret: { x: e.clientX, y: e.clientY } });
+        setPickedImage(null);
+        if (stayingInText) { e.preventDefault(); return; }
+        const begin: Drag = { kind: "source", start: point, dx: 0, dy: 0, target: { kind: "text", index: index + 1, rect: paragraph.rect }, ghost: snapshot(paragraph.rect) };
+        // A finger scrolls the page unless it rests on the text first; a tap edits it.
+        if (e.pointerType === "touch") {
+          const sheet = outer.current!, id = e.pointerId;
+          if (hold.current) clearTimeout(hold.current.timer);
+          hold.current = { x: e.clientX, y: e.clientY, edit: () => editText(paragraph, point), timer: setTimeout(() => { hold.current = null; carrying.current = true; try { sheet.setPointerCapture(id); } catch { return; } navigator.vibrate?.(12); setPickedText(index); setDrag(begin); }, 320) };
+          return;
+        }
+        // Prevent the click from moving focus away from the editor that opens on release.
+        e.preventDefault(); outer.current!.setPointerCapture(e.pointerId);
+        setDrag({ ...begin, edit: point });
       } else {
         const image = source.images.find((i) => i.index === index)!;
         e.preventDefault(); outer.current!.setPointerCapture(e.pointerId);
-        setPickedImage(index); props.onSourceSelect(null);
+        setPickedImage(index); setPickedText(null); props.onSourceSelect(null);
         const handle = target.dataset.srcHandle;
         if (handle) { setDrag({ kind: "source-resize", start: point, index, handle, from: image.rect, to: image.rect }); return; }
         setDrag({ kind: "source", start: point, dx: 0, dy: 0, target: { kind: "image", index, rect: image.rect }, ghost: snapshot(image.rect) });
@@ -512,6 +541,22 @@ export function PageView(props: Props) {
     }
     if (props.selected.size && !e.shiftKey) props.onSelect([], false);
   }
+  function editText(paragraph: SourceParagraph, caret?: Point) {
+    setPickedText(null);
+    props.onSourceSelect({ page: pageRef.id, paragraph, ...(source ? { generation: source.generation } : {}), color: paragraph.ink ?? sample(paragraph.rect).color, ...(caret ? { caret } : {}) });
+  }
+  const moveSource = (objects: { kind: "text" | "image"; index: number }[], dx: number, dy: number) => {
+    setEngineBusy(true);
+    return window.gcp.moveSourceObjects(props.docId, pageRef.id, { generation: source!.generation, objects, dx, dy }).catch((error) => { pickAt.current = null; setDropped(null); readAgain(); props.onError(error); }).finally(() => setEngineBusy(false));
+  };
+  const textParts = (p: SourceParagraph) => (p.members ?? [p]).map((m) => ({ kind: "text" as const, index: m.index + 1 }));
+  const deleteText = async (p: SourceParagraph) => {
+    setTextMenu(null); setEngineBusy(true);
+    try { await window.gcp.deleteSourceText(props.docId, pageRef.id, { generation: source!.generation, paragraphs: (p.members ?? [p]).map((m) => m.index) }); setPickedText(null); props.onSourceSelect(null); }
+    catch (error) { readAgain(); throw error; }
+    finally { setEngineBusy(false); }
+  };
+  const centreOf = (r: Rect, dx = 0, dy = 0) => ({ x: r.x + r.width / 2 + dx, y: r.y + r.height / 2 + dy });
   /** The link under the pointer, when the page is in reading/selection mode. */
   function linkUnder(e: { clientX: number; clientY: number; target: EventTarget }) {
     if (tool.kind !== "select" || !outer.current || (e.target as HTMLElement).closest?.("input,textarea,select,button,a,.annotationLayer section,.object,.note-icon,.native-note")) return undefined;
@@ -528,19 +573,39 @@ export function PageView(props: Props) {
     if (link.url) void window.gcp.openLink(link.url).catch(props.onError);
     else if (link.page !== undefined) props.onGotoPage?.(link.page);
   }
+  /** Where a dragged element goes: Shift keeps it on one axis and Alt turns off the pull of the guides. */
+  function aligned(box: Rect, point: Point, start: Point, e: React.PointerEvent, others: Rect[]) {
+    let dx = point.x - start.x, dy = point.y - start.y;
+    const across = Math.abs(dx) >= Math.abs(dy);
+    if (e.shiftKey) { if (across) dy = 0; else dx = 0; }
+    // A click that barely moves is not a drag: nothing pulls it.
+    if (e.altKey || Math.hypot(dx, dy) * scale < 4) return { dx, dy, guides: {} };
+    const to = snapMove(box, dx, dy, others, size, 5 / scale);
+    if (!e.shiftKey) return to;
+    return across ? { dx: to.dx, dy: 0, guides: { x: to.guides.x } } : { dx: 0, dy: to.dy, guides: { y: to.guides.y } };
+  }
   function onPointerMove(e: React.PointerEvent) {
     if (!drag && outer.current) { const link = linkUnder(e); outer.current.style.cursor = link ? "pointer" : ""; outer.current.title = link ? (link.url ? link.url.replace(/^mailto:/, "") : `${translateUi("Ir para a página")} ${link.page! + 1}`) : ""; }
     if (tool.kind === "sign-place") { setGhost(pagePoint(e)); return; }
+    if (hold.current && Math.hypot(e.clientX - hold.current.x, e.clientY - hold.current.y) > 9) { clearTimeout(hold.current.timer); hold.current = null; }
     if (!drag) return;
     const point = pagePoint(e);
     switch (drag.kind) {
       case "create": setDrag({ ...drag, current: point, points: tool.kind === "ink" ? [...drag.points, point] : drag.points }); break;
       case "area": setDrag({ ...drag, current: point }); break;
-      case "move": setDrag({ ...drag, dx: point.x - drag.start.x, dy: point.y - drag.start.y }); break;
-      case "source": setDrag({ ...drag, dx: point.x - drag.start.x, dy: point.y - drag.start.y }); break;
+      case "move": {
+        const moving = own.filter((o) => drag.ids.includes(o.id)).map(objectBounds);
+        setDrag({ ...drag, ...(moving.length ? aligned(union(moving), point, drag.start, e, own.filter((o) => !drag.ids.includes(o.id)).map(objectBounds)) : { dx: point.x - drag.start.x, dy: point.y - drag.start.y }) }); break;
+      }
+      case "source": {
+        const text = drag.target.kind === "text", to = aligned(drag.target.rect, point, drag.start, e, [...(source?.paragraphs ?? []).filter((p) => !text || p.index + 1 !== drag.target.index).map((p) => p.rect), ...(source?.images ?? []).filter((i) => text || i.index !== drag.target.index).map((i) => i.rect)]);
+        // Few pixels are the tremor of a click, not a drag.
+        const moved = drag.moved || Math.hypot(point.x - drag.start.x, point.y - drag.start.y) * scale >= 4;
+        setDrag({ ...drag, ...(moved ? to : {}), moved }); break;
+      }
       case "source-resize": {
         let to = resized(drag.from, drag.handle, point.x - drag.start.x, point.y - drag.start.y);
-        // Corners keep the picture's proportions (Shift frees them), as in Acrobat.
+        // Corners keep the picture's proportions (Shift frees them).
         if (drag.handle.length === 2 && !e.shiftKey) { const ratio = drag.from.height / drag.from.width, height = to.width * ratio; to = { ...to, y: drag.handle.includes("n") ? drag.from.y + drag.from.height - height : drag.from.y, height }; }
         setDrag({ ...drag, to }); break;
       }
@@ -559,6 +624,7 @@ export function PageView(props: Props) {
   }
   function onPointerUp(e: React.PointerEvent) {
     textLayer.current?.classList.remove("selecting");
+    if (hold.current) { const tap = hold.current; hold.current = null; clearTimeout(tap.timer); e.preventDefault(); tap.edit(); return; }
     if (!drag) return;
     outer.current?.releasePointerCapture(e.pointerId);
     const d = drag;
@@ -574,12 +640,16 @@ export function PageView(props: Props) {
       setEngineBusy(true);
       void window.gcp.editSourceImage(props.docId, pageRef.id, { image: d.index, action: "resize", from: d.from, to: d.to }).catch(props.onError).finally(() => setEngineBusy(false));
     }
-    else if (d.kind === "source" && (Math.abs(d.dx) > 1 || Math.abs(d.dy) > 1) && source) {
-      setEngineBusy(true);
-      props.onSourceSelect(null);
-      if (d.target.kind === "image") setDropped({ generation: source.generation, index: d.target.index, dx: d.dx, dy: d.dy, ...(d.ghost ? { ghost: d.ghost } : {}) });
-      const members=d.target.kind==='text'?source.paragraphs.find(p=>p.index+1===d.target.index)?.members:undefined;
-      void window.gcp.moveSourceObjects(props.docId, pageRef.id, { generation: source.generation, objects: members?members.map(p=>({kind:'text' as const,index:p.index+1})):[{ kind: d.target.kind, index: d.target.index }], dx: d.dx, dy: d.dy }).catch((error) => { setDropped(null); props.onError(error); }).finally(() => setEngineBusy(false));
+    else if (d.kind === "source" && source) {
+      const text = d.target.kind === "text" ? source.paragraphs.find((p) => p.index + 1 === d.target.index) : undefined;
+      if (d.moved && Math.hypot(d.dx, d.dy) > 0.1) {
+        props.onSourceSelect(null);
+        setDropped({ generation: source.generation, kind: d.target.kind, index: d.target.index, dx: d.dx, dy: d.dy, ...(d.ghost ? { ghost: d.ghost } : {}) });
+        if (text) { setPickedText(text.index); pickAt.current = centreOf(text.rect, d.dx, d.dy); }
+        void moveSource(text ? textParts(text) : [{ kind: "image", index: d.target.index }], d.dx, d.dy);
+      } else if (text && d.edit && !d.moved) editText(text, d.edit);
+      // Held without dragging: what can be done with this text.
+      else if (text && !d.edit && !d.moved) setTextMenu({ x: e.clientX, y: e.clientY, index: text.index });
     }
   }
   /** One action from the image menu on an original picture, applied by the engine and undoable. */
@@ -587,6 +657,41 @@ export function PageView(props: Props) {
     setImageMenu(null); setEngineBusy(true);
     void window.gcp.editSourceImage(props.docId, pageRef.id, { image: index, action, ...(quarters ? { quarters } : {}) }).catch(props.onError).finally(() => setEngineBusy(false));
   }
+  // The picked element answers to the keyboard: arrows nudge it (Shift: 10 points), Delete removes it and Enter edits a text.
+  const nudge = useRef<{ dx: number; dy: number; timer: ReturnType<typeof setTimeout> } | null>(null);
+  useEffect(() => {
+    const image = source?.images.find((i) => i.index === pickedImage), text = image ? undefined : source?.paragraphs.find((p) => p.index === pickedText), item = image ?? text;
+    if (tool.kind !== "edit" || !item || !source || props.sourceSelection) return;
+    const kind = image ? "image" as const : "text" as const, index = image ? image.index : item.index + 1;
+    const send = () => {
+      const by = nudge.current; if (!by) return;
+      clearTimeout(by.timer); nudge.current = null;
+      if (text) pickAt.current = centreOf(text.rect, by.dx, by.dy);
+      void moveSource(text ? textParts(text) : [{ kind, index }], by.dx, by.dy);
+    };
+    const key = (e: KeyboardEvent) => {
+      const target = e.target instanceof Element ? e.target : null;
+      if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"],.thumbnails-scroll')) return;
+      if (e.key === "Escape") { setPickedText(null); setPickedImage(null); return; }
+      if (e.key === "Enter" && text && !target?.closest("button,a")) { e.preventDefault(); e.stopPropagation(); if (!engineBusy) editText(text); return; }
+      const step = e.shiftKey ? 10 : 1, by = ({ ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] } as Record<string, [number, number]>)[e.key];
+      if (!by && e.key !== "Delete" && e.key !== "Backspace") return;
+      e.preventDefault(); e.stopPropagation();
+      if (engineBusy) return;
+      if (!by) {
+        if (nudge.current) { clearTimeout(nudge.current.timer); nudge.current = null; }
+        if (text) void deleteText(text).catch(props.onError); else { setPickedImage(null); imageAction(index, "delete"); }
+        return;
+      }
+      if (nudge.current) clearTimeout(nudge.current.timer);
+      const screen = unturn(by[0], by[1], rotation), next = { dx: (nudge.current?.dx ?? 0) + screen.dx, dy: (nudge.current?.dy ?? 0) + screen.dy };
+      setDropped((old) => ({ generation: source.generation, kind, index, ...next, ghost: old?.ghost ?? snapshot(item.rect) }));
+      // Quick presses become one step in the history.
+      nudge.current = { ...next, timer: setTimeout(send, 450) };
+    };
+    window.addEventListener("keydown", key, true);
+    return () => window.removeEventListener("keydown", key, true);
+  }, [tool.kind, source, pickedImage, pickedText, engineBusy, rotation, props.sourceSelection]);
   function onDoubleClick(e: React.MouseEvent) {
     // Pointer capture retargets the event to the page, so the picture is found by position.
     if (tool.kind === "edit") { const p = pagePoint(e), image = source?.images.slice().reverse().find((i) => p.x >= i.rect.x && p.x <= i.rect.x + i.rect.width && p.y >= i.rect.y && p.y <= i.rect.y + i.rect.height); if (image && (tool.mode ?? "all") !== "text") props.onSourceImageEdit?.(pageRef.id, image.index, image.rect); return; }
@@ -619,7 +724,7 @@ export function PageView(props: Props) {
       onPointerUp={onPointerUp}
       onClick={onLinkClick}
       // A touch that turns into scrolling or zooming the page ends any drag the finger had started.
-      onPointerCancel={() => setDrag(null)}
+      onPointerCancel={() => { if (hold.current) { clearTimeout(hold.current.timer); hold.current = null; } setDrag(null); }}
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
     >
@@ -653,11 +758,12 @@ export function PageView(props: Props) {
         })()}
         {props.openNote && (() => { const n = own.find((o) => o.id === props.openNote && o.kind === "note") as PdfNote | undefined; return n ? <NoteBubble note={n} onChange={(next) => props.onUpdate([next])} onDelete={() => { props.onOpenNote?.(null); props.onDelete([n.id]); }} onClose={() => { if (!n.text && !(n.replies ?? []).length) props.onDelete([n.id]); props.onOpenNote?.(null); }} /> : null; })()}
         {tool.kind === "sign-place" && ghost && <div className="signature-ghost" style={{ left: Math.max(0, Math.min(size.width - tool.width, ghost.x - tool.width / 2)), top: Math.max(0, Math.min(size.height - tool.height, ghost.y - tool.height / 2)) }}>{tool.layout && <SignaturePreview layout={tool.layout} image={tool.image} px={tool.width / tool.layout.width} />}</div>}
+        {(drag?.kind === "move" || drag?.kind === "source") && <AlignGuides guides={drag.guides} size={size} scale={scale} />}
         {tool.kind === "edit" && source && (
           <>
             {/* Editar texto / Editar imagens limit what can be picked; Editar tudo shows both. */}
             {(tool.mode ?? "all") !== "text" && source.images.map((image) => {
-              const moving = drag?.kind === "source" && drag.target.kind === "image" && drag.target.index === image.index ? drag : dropped?.index === image.index && dropped.generation === source.generation ? dropped : null;
+              const moving = drag?.kind === "source" && drag.target.kind === "image" && drag.target.index === image.index ? drag : dropped?.kind === "image" && dropped.index === image.index && dropped.generation === source.generation ? dropped : null;
               const sizing = drag?.kind === "source-resize" && drag.index === image.index ? drag.to : null, r = sizing ?? image.rect, picked = pickedImage === image.index;
               return (
                 <div key={"i" + image.index} className={`source-box image ${picked ? "picked" : ""}`} data-source={`image:${image.index}`} title={translateUi("Arraste para mover · duplo clique para editar · botão direito para mais opções")}
@@ -669,16 +775,21 @@ export function PageView(props: Props) {
               );
             })}
             {(tool.mode ?? "all") !== "images" && source.paragraphs.map((p) => {
-              const moving = drag?.kind === "source" && drag.target.kind === "text" && drag.target.index === p.index + 1, active = activeParagraph?.index === p.index;
+              const active = activeParagraph?.index === p.index, moving = drag?.kind === "source" && drag.moved && drag.target.kind === "text" && drag.target.index === p.index + 1 ? drag : dropped?.kind === "text" && dropped.index === p.index + 1 && dropped.generation === source.generation ? dropped : null;
               return (
-                <div key={"p" + p.index} className={`source-box text ${active ? "active" : ""}`} data-source={`text:${p.index}`} style={{ left: p.rect.x + (moving ? drag.dx : 0) - 2, top: p.rect.y + (moving ? drag.dy : 0) - 2, width: p.rect.width + 4, height: p.rect.height + 4 }}>
-                  {active && <span className="source-grip" data-grip title={translateUi("Arraste para mover o parágrafo")} style={{ ["--grip" as string]: `${18 / scale}px` }}><Move size={12} /></span>}
-                </div>
+                <React.Fragment key={"p" + p.index}>
+                  {moving?.ghost && <div className="source-cover" style={{ left: p.rect.x - 1, top: p.rect.y - 1, width: p.rect.width + 2, height: p.rect.height + 2, background: sample(p.rect).background }} />}
+                  <div className={`source-box text ${active ? "active" : ""} ${pickedText === p.index ? "picked" : ""} ${moving ? "moving" : ""}`} data-source={`text:${p.index}`} title={translateUi("Clique para editar · arraste para mover · botão direito para mais opções")}
+                    onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); if ((e.nativeEvent as PointerEvent).pointerType === "touch" || drag || props.sourceSelection) return; setPickedImage(null); setPickedText(p.index); setTextMenu({ x: e.clientX, y: e.clientY, index: p.index }); }}
+                    style={{ left: p.rect.x + (moving?.dx ?? 0) - 2, top: p.rect.y + (moving?.dy ?? 0) - 2, width: p.rect.width + 4, height: p.rect.height + 4 }}>
+                    {moving?.ghost && <img className="source-ghost" src={moving.ghost} alt="" draggable={false} style={{ inset: 2, width: p.rect.width, height: p.rect.height }} />}
+                  </div>
+                </React.Fragment>
               );
             })}
             {activeParagraph && phoneEditor() && createPortal(<MobileTextSheet key={`${pageRef.id}:${activeParagraph.index}`} busy={engineBusy}
               texts={activeParagraph.members ? activeParagraph.members.map((m) => m.text) : [activeParagraph.text]}
-              onCancel={() => props.onSourceSelect(null)}
+              onCancel={() => props.onSourceSelect(null)} onDelete={() => void deleteText(activeParagraph).catch(props.onError)}
               onApply={async (texts) => {
                 setEngineBusy(true);
                 try {
@@ -687,23 +798,27 @@ export function PageView(props: Props) {
                   props.onSourceSelect(null);
                 } catch (error) { props.onError(error); } finally { setEngineBusy(false); }
               }} />, document.body)}
-            {activeParagraph?.members && !phoneEditor() && <BlockEditor key={`${pageRef.id}:${activeParagraph.index}`} paragraph={activeParagraph} pageText={pageText.current} spacing={source.spacing} caret={props.sourceSelection?.caret} sample={sample} onCommit={async members=>{
-              if(!members.some(m=>m.text!==undefined)){props.onSourceSelect(null);return;}
-              setEngineBusy(true);
-              try{await window.gcp.editParagraph(props.docId,pageRef.id,{paragraph:activeParagraph.index,generation:source.generation,members});props.onSourceSelect(null);}finally{setEngineBusy(false);}
-            }} onError={props.onError}/>}
-            {activeParagraph && !activeParagraph.members && !phoneEditor() && <ParagraphEditor key={`${pageRef.id}:${activeParagraph.index}`} paragraph={activeParagraph} lines={paragraphLines(pageText.current, activeParagraph.rect, source.spacing)} caret={props.sourceSelection?.caret} colors={{...sample(activeParagraph.rect),...(activeParagraph.ink?{color:activeParagraph.ink}:{})}} onCommit={async (text, width, trackedLines) => {
-              const resized = width !== undefined && Math.abs(width - activeParagraph.rect.width) > 0.5;
-              if (text === activeParagraph.text && !resized) { props.onSourceSelect(null); return; }
-              setEngineBusy(true);
-              try {
-                await window.gcp.editParagraph(props.docId, pageRef.id, { paragraph: activeParagraph.index, text, ...(width !== undefined ? { width } : {}), ...paragraphSpacing(activeParagraph), ...(!activeParagraph.tracking && trackedLines.length ? { trackedLines } : {}) });
-                props.onSourceSelect(null);
-              } finally { setEngineBusy(false); }
-            }} onError={props.onError} />}
+            {activeParagraph && !phoneEditor() && <SourceTextEditor key={`${pageRef.id}:${source.generation}:${activeParagraph.index}`} paragraph={activeParagraph} pageText={pageText.current} spacing={source.spacing} caret={props.sourceSelection?.caret}
+              others={[...source.paragraphs.filter((p) => p.index !== activeParagraph.index), ...source.images].map((o) => o.rect)} size={size} turn={geometry.rotation} rotation={rotation} scale={scale} sample={sample} onCancel={(keep) => { if (keep) setPickedText(activeParagraph.index); props.onSourceSelect(null); }} onDelete={() => deleteText(activeParagraph)} onError={props.onError}
+              onMove={async (dx, dy) => {
+                setEngineBusy(true);
+                try { await window.gcp.moveSourceObjects(props.docId, pageRef.id, { generation: source.generation, objects: (activeParagraph.members ?? [activeParagraph]).map((p) => ({ kind: "text" as const, index: p.index + 1 })), dx, dy }); props.onSourceSelect(null); }
+                finally { setEngineBusy(false); }
+              }}
+              onCommit={async (draft) => {
+                setEngineBusy(true);
+                try { await window.gcp.editParagraph(props.docId, pageRef.id, { paragraph: activeParagraph.index, ...(draft.members ? { generation: source.generation } : paragraphSpacing(activeParagraph)), ...draft }); props.onSourceSelect(null); }
+                finally { setEngineBusy(false); }
+              }} />}
           </>
         )}
       </div>
+      {textMenu && (
+        <div className="context-menu" style={{ position: "fixed", left: Math.min(textMenu.x, window.innerWidth - 220), top: Math.min(textMenu.y, window.innerHeight - 130) }} onPointerDown={(e) => e.stopPropagation()} onMouseLeave={() => setTextMenu(null)}>
+          <button onClick={() => { const p = source?.paragraphs.find((item) => item.index === textMenu.index); setTextMenu(null); if (p) editText(p); }}>{translateUi("Editar texto")}</button>
+          <button className="danger" onClick={() => { const p = source?.paragraphs.find((item) => item.index === textMenu.index); setTextMenu(null); if (p) void deleteText(p).catch(props.onError); }}>{translateUi("Excluir texto")}</button>
+        </div>
+      )}
       {imageMenu && (
         <div className="context-menu image-menu" style={{ position: "fixed", left: Math.min(imageMenu.x, window.innerWidth - 270), top: Math.min(imageMenu.y, window.innerHeight - 350) }} onPointerDown={(e) => e.stopPropagation()} onMouseLeave={() => setImageMenu(null)}>
           <div className="context-title">{translateUi("Imagem")}</div>
@@ -726,174 +841,6 @@ export function PageView(props: Props) {
   );
 }
 
-/** The PDF.js runs inside a paragraph's box, grouped into its printed lines (unrotated top-left points).
- * PDF.js invents spaces between tracked letters ("P R E S T A"); the main process's spacing facts give
- * those runs back their real words and their letter spacing. */
-function paragraphLines(text: PageText | null, rect: Rect, spacing: TrackedText[] = []): EditorLine[] {
-  if (!text) return [];
-  const left = text.view[0]!, top = text.view[3]!, lines: EditorLine[] = [];
-  const runs = text.items.map((item) => {
-    const size = Math.hypot(item.transform[2]!, item.transform[3]!) || Math.hypot(item.transform[0]!, item.transform[1]!);
-    return { ...item, size, x: item.transform[4]! - left, baseline: top - item.transform[5]! };
-  }).filter((r) => r.str.length && r.x >= rect.x - 1 && r.x + r.width <= rect.x + rect.width + Math.max(3, r.size * 0.5) && r.baseline >= rect.y && r.baseline <= rect.y + rect.height + Math.max(1, r.size * 0.2));
-  for (const run of runs.sort((a, b) => a.baseline - b.baseline || a.x - b.x)) {
-    let line = lines.find((l) => Math.abs(l.baseline - run.baseline) < run.size * 0.35);
-    if (!line) { line = { runs: [], baseline: run.baseline, x: run.x, right: run.x }; lines.push(line); }
-    const last = line.runs.at(-1), gap = run.x - line.right;
-    // PDF.js often leaves out the space between runs; restore it from the gap.
-    if (last && gap > run.size * 0.15 && !/\s$/.test(last.text) && !/^\s/.test(run.str)) last.text += " ";
-    const tracked = spacing.find((t) => Math.abs(t.baseline - run.baseline) < 0.75 && Math.abs(t.x - run.x) < 0.75), str = tracked?.text ?? run.str;
-    if (last && last.font === run.fontName && Math.abs(last.size - run.size) < 0.2 && last.tracking === tracked?.tracking) last.text += str;
-    else line.runs.push({ text: str, font: run.fontName, size: run.size, ...(tracked ? { tracking: tracked.tracking } : {}) });
-    line.x = Math.min(line.x, run.x); line.right = Math.max(line.right, run.x + run.width);
-  }
-  for (const line of lines) { const last = line.runs.at(-1); if (last) last.text = last.text.trimEnd(); }
-  return lines.filter((l) => l.runs.some((r) => r.text.trim())).sort((a, b) => a.baseline - b.baseline);
-}
-/** Whether the printed lines found for a paragraph hold exactly its text. When a run was missed (or one
- * of a neighbour slipped in), the editor must not open with them: leaving it would rewrite the paragraph
- * with the wrong words. */
-function sameWords(lines: EditorLine[], text: string) {
-  const bare = (value: string) => value.normalize("NFKC").replace(/\s+/g, "");
-  return bare(lines.map((line) => line.runs.map((run) => run.text).join("")).join("")) === bare(text);
-}
-/** Focus may move to these while a text is being edited: formatting it must not apply and close the draft. */
-const KEEPS_EDITOR = ".property-bar, .properties-panel, .rail-right";
-/** Horizontal scale of a paragraph, applied to each printed line. */
-function scaleStyle(paragraph: SourceParagraph): React.CSSProperties {
-  return paragraph.scale ? { display: "inline-block", transform: `scaleX(${paragraph.scale})`, transformOrigin: "left center" } : {};
-}
-/** Spacing the engine must keep when it rewrites a paragraph. */
 /** Phones edit PDF text in a sheet: the page is too small to type on. */
 const phoneEditor = () => document.documentElement.classList.contains("mobile") && (innerWidth < 900 || innerHeight < 600);
-export function paragraphSpacing(paragraph: SourceParagraph): Pick<ParagraphEdit, "charSpacing" | "scale"> {
-  return { ...(paragraph.tracking ? { charSpacing: paragraph.tracking } : {}), ...(paragraph.scale ? { scale: paragraph.scale } : {}) };
-}
-/** Edits a paragraph in place: same embedded fonts, size, line pitch and justification as the page, with the caret where the user clicked. */
-function ParagraphEditor({ paragraph, lines, caret, colors, onCommit, onError }: { paragraph: SourceParagraph; lines: EditorLine[]; caret?: { x: number; y: number }; colors: { background: string; color: string }; onCommit: (text: string, width: number | undefined, trackedLines: { line: number; charSpacing: number }[]) => Promise<void>; onError: (error: unknown) => void }) {
-  const box = useRef<HTMLDivElement>(null), content = useRef<HTMLDivElement>(null), done = useRef(false), busy = useRef(false);
-  const commitRef = useRef<() => Promise<boolean>>(() => Promise.resolve(true));
-  const pendingCommit = useRef<Promise<boolean> | null>(null);
-  const lastPointer = useRecentPointer();
-  const [width, setWidth] = useState(paragraph.rect.width), [saving, setSaving] = useState(false);
-  const resized = useRef(false), drag = useRef<{x:number;width:number;scale:number}|null>(null);
-  const fallback = paragraph.family ? `"${paragraph.family}", Helvetica, Arial, sans-serif` : "Helvetica, Arial, sans-serif";
-  // The draft takes the paragraph's weight and slant: when the page's font is one the browser cannot load
-  // (the standard PDF fonts are never embedded) the fallback must be as wide as what the engine will write.
-  // Synthetic bold is off in the editor's style, so a page font that is already bold is not thickened twice.
-  const usable = lines.length > 0 && sameWords(lines, paragraph.text), size = usable ? lines[0]!.runs[0]!.size : paragraph.size;
-  const pitch = usable && lines.length > 1 ? (lines.at(-1)!.baseline - lines[0]!.baseline) / (lines.length - 1) : size * 1.25;
-  const top = usable ? lines[0]!.baseline - (pitch - size) / 2 - size * 0.8 : paragraph.rect.y;
-  useLayoutEffect(() => {
-    const frame = requestAnimationFrame(() => {
-      const node = content.current; if (!node) return;
-      node.focus();
-      const at = caret ? document.caretRangeFromPoint?.(caret.x, caret.y) : null, selection = window.getSelection();
-      if (at && node.contains(at.startContainer)) { selection?.removeAllRanges(); selection?.addRange(at); return; }
-      const range = document.createRange(); range.selectNodeContents(node); range.collapse(false); selection?.removeAllRanges(); selection?.addRange(range);
-    });
-    return () => cancelAnimationFrame(frame);
-  }, []);
-  const editedText = () => (content.current?.innerText ?? paragraph.text).replace(/\r\n?/g, "\n").replace(/\n$/, "");
-  // The formatting bar applies font/size/colour together with what was typed.
-  useEffect(() => { openEditor = { text: () => { const t = editedText(); return t.replace(/\s+/g, " ").trim() === paragraph.text.replace(/\s+/g, " ").trim() ? undefined : t; }, commit: () => commitRef.current() }; return () => { openEditor = null; }; }, []);
-  const applyEdit = async (cancel: boolean): Promise<boolean> => {
-    if (done.current) return true;
-    if (busy.current || drag.current) return false;
-    busy.current = true; setSaving(true);
-    try {
-      if (cancel) { await onCommit(paragraph.text, undefined, []); done.current = true; return true; }
-      const text = editedText(), flat = (v:string) => v.replace(/\s+/g," ").trim();
-      let actualWidth = width;
-      // Existing printed rows do not reflow in the browser. Grow to fit new glyphs unless the user
-      // explicitly chose a width. This avoids a one-line title wrapping at its old tight glyph box.
-      if (!resized.current && content.current && box.current) {
-        const scale = box.current.getBoundingClientRect().width / box.current.offsetWidth || 1;
-        for (const child of Array.from(content.current.children)) {
-          const range = document.createRange(); range.selectNodeContents(child);
-          actualWidth = Math.max(actualWidth, range.getBoundingClientRect().width / scale + 2);
-        }
-      }
-      const changed = flat(text) !== flat(paragraph.text);
-      // Lines printed with letter spacing keep it: each line of the draft is one child of the editor.
-      const trackedLines = Array.from(content.current?.children ?? []).flatMap((child, line) => { const value = Number((child as HTMLElement).dataset.tracking); return value ? [{ line, charSpacing: value }] : []; });
-      await onCommit(changed ? text : paragraph.text, changed || resized.current ? actualWidth : undefined, trackedLines);
-      done.current = true;
-      return true;
-    } catch (error) { onError(error); content.current?.focus(); return false; }
-    finally { busy.current = false; setSaving(false); }
-  };
-  const commit = (cancel: boolean): Promise<boolean> => {
-    if (pendingCommit.current) return pendingCommit.current;
-    const pending = applyEdit(cancel);
-    pendingCommit.current = pending;
-    void pending.finally(() => { if (pendingCommit.current === pending) pendingCommit.current = null; });
-    return pending;
-  };
-  commitRef.current = () => commit(false);
-  return <div ref={box} className="source-editor" data-saving={saving || undefined}
-    style={{left:paragraph.rect.x-2,top,width:resized.current?width+4:"max-content",minWidth:resized.current?undefined:width+4,minHeight:pitch*Math.max(1,usable?lines.length:paragraph.text.split("\n").length),fontSize:size,lineHeight:`${pitch}px`,fontFamily:fallback,fontWeight:paragraph.bold?700:400,fontStyle:paragraph.italic?"italic":"normal",background:colors.background,color:colors.color}}
-    onPointerDown={e=>e.stopPropagation()} onDoubleClick={e=>e.stopPropagation()}>
-    <div ref={content} className="source-editor-content" contentEditable={!saving} suppressContentEditableWarning spellCheck={false}
-      onPaste={e=>{e.preventDefault();document.execCommand("insertText",false,e.clipboardData.getData("text/plain"));}}
-      onKeyDown={e=>{e.stopPropagation();if(e.key==="Escape"){e.preventDefault();void commit(true);}if(e.key==="Enter"&&e.ctrlKey){e.preventDefault();void commit(false);}}}
-      onBlur={e=>{const to=e.relatedTarget as HTMLElement|null, pointer=lastPointer.current;if(box.current?.contains(to)||to?.closest(KEEPS_EDITOR)||(pointer&&Date.now()-pointer.at<200&&pointer.target.closest(KEEPS_EDITOR)))return;void commit(false);}}>
-      {usable ? lines.map((line,i)=><div key={i} data-tracking={line.runs.every(r=>r.tracking&&r.tracking===line.runs[0]!.tracking)?line.runs[0]!.tracking:undefined} style={{marginLeft:line.x-paragraph.rect.x,minHeight:pitch,...scaleStyle(paragraph)}}>{line.runs.map((run,r)=><span key={r} style={{fontFamily:`"${run.font}", ${fallback}`,fontSize:run.size,...(run.tracking?{letterSpacing:run.tracking}:{})}}>{run.text}</span>)}</div>) : paragraph.text.split("\n").map((line,i)=><div key={i} style={{...scaleStyle(paragraph),...(paragraph.tracking?{letterSpacing:paragraph.tracking}:{})}}>{line||<br/>}</div>)}
-    </div>
-    <span className="source-width-handle" role="slider" aria-label={translateUi("Largura da caixa de texto")} aria-valuenow={Math.round(width)} tabIndex={0}
-      title={translateUi("Arraste para ajustar a largura da caixa de texto")}
-      onKeyDown={e=>{if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();e.stopPropagation();resized.current=true;setWidth(w=>Math.max(20,w+(e.key==='ArrowRight'?5:-5)));}}}
-      onPointerDown={e=>{e.preventDefault();e.stopPropagation();if(saving)return;const node=box.current!;/* The box may have grown with the typing: the drag starts from the width it shows. */const shown=Math.max(width,node.offsetWidth-4);drag.current={x:e.clientX,width:shown,scale:node.getBoundingClientRect().width/node.offsetWidth||1};e.currentTarget.setPointerCapture(e.pointerId);}}
-      onPointerMove={e=>{if(!drag.current)return;resized.current=true;setWidth(Math.max(20,drag.current.width+(e.clientX-drag.current.x)/drag.current.scale));}}
-      onPointerUp={e=>{if(!drag.current)return;drag.current=null;e.currentTarget.releasePointerCapture(e.pointerId);content.current?.focus();}} />
-    {saving && <span className="source-editor-hint" contentEditable={false}>{translateUi("Aplicando…")}</span>}
-  </div>;
-}
-
 export function clearSourceCache() { sourceCache.clear(); }
-let openEditor: { text: () => string | undefined; members?:()=>NonNullable<ParagraphEdit['members']>; commit: () => Promise<boolean> } | null = null;
-/** Returns false after a failed edit so callers keep the draft and its selection. */
-export function commitPendingParagraph(): Promise<boolean> { return openEditor?.commit() ?? Promise.resolve(true); }
-/** Current draft for the formatting bar. It stays open until the write succeeds. */
-export function pendingParagraphEdit():Pick<ParagraphEdit,'text'|'members'> { const editor = openEditor; if (!editor) return {};return editor.members?{members:editor.members()}:{text:editor.text()}; }
-
-/** One selectable block, with native text regions retaining their own baselines and fonts. Keeping
- * editable regions separate also prevents a cell edit from swallowing a neighbouring source region. */
-function BlockEditor({paragraph,pageText,spacing,caret,sample,onCommit,onError}:{paragraph:SourceParagraph;pageText:PageText|null;spacing?:TrackedText[];caret?:{x:number;y:number};sample:(r:Rect)=>{background:string;color:string};onCommit:(members:NonNullable<ParagraphEdit['members']>)=>Promise<void>;onError:(error:unknown)=>void}) {
-  const box=useRef<HTMLDivElement>(null),nodes=useRef(new Map<number,HTMLDivElement>()),done=useRef(false),pending=useRef<Promise<boolean>|null>(null),[saving,setSaving]=useState(false);
-  const lastPointer=useRecentPointer();
-  const members=paragraph.members!;
-  const flat=(v:string)=>v.replace(/\s+/g,' ').trim();
-  const drafts=()=>members.map(p=>{const text=(nodes.current.get(p.index)?.innerText??p.text).replace(/\r\n?/g,'\n').replace(/\n$/,'');return {paragraph:p.index,...(flat(text)!==flat(p.text)?{text,width:p.rect.width,...paragraphSpacing(p)}:{})};});
-  const apply=():Promise<boolean>=>{
-    if(done.current)return Promise.resolve(true);if(pending.current)return pending.current;
-    setSaving(true);
-    pending.current=(async()=>{try{await onCommit(drafts());done.current=true;return true;}catch(error){onError(error);return false;}finally{pending.current=null;setSaving(false);}})();return pending.current;
-  };
-  const commitRef=useRef(apply);commitRef.current=apply;
-  useEffect(()=>{openEditor={text:()=>undefined,members:drafts,commit:()=>commitRef.current()};return()=>{openEditor=null;};},[]);
-  useLayoutEffect(()=>{const frame=requestAnimationFrame(()=>{
-    const target=caret?document.elementFromPoint(caret.x,caret.y)?.closest<HTMLElement>('[data-member]'):undefined;
-    const node=target&&box.current?.contains(target)?target:nodes.current.values().next().value;node?.focus();
-    if(caret){const range=document.caretRangeFromPoint?.(caret.x,caret.y);if(range&&node?.contains(range.startContainer)){const selection=window.getSelection();selection?.removeAllRanges();selection?.addRange(range);}}
-  });return()=>cancelAnimationFrame(frame);},[]);
-  return <div ref={box} className="source-editor source-block-editor" data-saving={saving||undefined} style={{left:paragraph.rect.x-2,top:paragraph.rect.y-2,width:paragraph.rect.width+4,height:paragraph.rect.height+4}}
-    onPointerDown={e=>e.stopPropagation()} onKeyDown={e=>{e.stopPropagation();if(e.key==='Escape'){e.preventDefault();done.current=true;void onCommit(members.map(p=>({paragraph:p.index})));}else if(e.key==='Enter'&&e.ctrlKey){e.preventDefault();void apply();}}}
-    onBlur={e=>{const to=e.relatedTarget as HTMLElement|null,pointer=lastPointer.current;if(box.current?.contains(to)||to?.closest(KEEPS_EDITOR)||(pointer&&Date.now()-pointer.at<200&&pointer.target.closest(KEEPS_EDITOR)))return;void apply();}}>
-    {members.map(p=>{
-      const printed=paragraphLines(pageText,p.rect,spacing),lines=sameWords(printed,p.text)?printed:[],colors={...sample(p.rect),...(p.ink?{color:p.ink}:{})},fallback=p.family?`"${p.family}",Arial,sans-serif`:'Arial,sans-serif';
-      const pitch=lines.length>1?(lines.at(-1)!.baseline-lines[0]!.baseline)/(lines.length-1):p.size*1.25;
-      return <div key={p.index} data-member={p.index} ref={node=>{if(node)nodes.current.set(p.index,node);else nodes.current.delete(p.index);}} className="source-editor-content source-block-member" contentEditable={!saving} suppressContentEditableWarning spellCheck={false}
-        style={{position:'absolute',left:p.rect.x-paragraph.rect.x+2,top:lines.length?lines[0]!.baseline-p.size*.8-(pitch-p.size)/2-paragraph.rect.y+2:p.rect.y-paragraph.rect.y+2,minWidth:p.rect.width,minHeight:p.rect.height,fontFamily:fallback,fontWeight:p.bold?700:400,fontStyle:p.italic?'italic':'normal',fontSize:p.size,lineHeight:`${pitch}px`,background:colors.background,color:colors.color}}
-        onPaste={e=>{e.preventDefault();document.execCommand('insertText',false,e.clipboardData.getData('text/plain'));}}>
-        {lines.length?lines.map((line,i)=><div key={i} style={{marginLeft:line.x-p.rect.x,minHeight:pitch,...scaleStyle(p)}}>{line.runs.map((r,j)=><span key={j} style={{fontFamily:`"${r.font}",${fallback}`,fontSize:r.size,...(r.tracking?{letterSpacing:r.tracking}:{})}}>{r.text}</span>)}</div>):p.text.split('\n').map((line,i)=><div key={i} style={{...scaleStyle(p),...(p.tracking?{letterSpacing:p.tracking}:{})}}>{line||<br/>}</div>)}
-      </div>;
-    })}
-  </div>;
-}
-
-function useRecentPointer(){
- const pointer=useRef<{target:HTMLElement;at:number}|null>(null);
- useEffect(()=>{const remember=(event:PointerEvent)=>{if(event.target instanceof HTMLElement)pointer.current={target:event.target,at:Date.now()};};document.addEventListener('pointerdown',remember,true);return()=>document.removeEventListener('pointerdown',remember,true);},[]);
- return pointer;
-}

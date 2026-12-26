@@ -3,6 +3,7 @@ import {loadPdf} from './conversion';
 import {vectorShapes} from './word-layout';
 import {strokes, frames, frameTable} from './table-geometry';
 import {toPage} from '../shared/geometry';
+import type {Scene} from './text-fit';
 import {trackedItems} from './text-spacing';
 
 const right = (r:Rect) => r.x+r.width;
@@ -15,7 +16,7 @@ export class EditorBlockReader {
  private source?:Uint8Array;
  private pdf?:Awaited<ReturnType<typeof loadPdf>>;
  private queue:Promise<unknown>=Promise.resolve();
- private pages=new Map<string,{cells:Rect[];segments:ReturnType<typeof strokes>['segments'];spacing:Awaited<ReturnType<typeof trackedItems>>}>();
+ private pages=new Map<string,{cells:Rect[];segments:ReturnType<typeof strokes>['segments'];spacing:Awaited<ReturnType<typeof trackedItems>>;scene:Scene}>();
  read(bytes:Uint8Array,pageNumber:number,paragraphs:SourceParagraph[],rotation:number):Promise<SourceParagraph[]> {
   const task=this.queue.then(async()=>{
     if(this.source!==bytes){await this.release();this.pdf=await loadPdf(bytes);this.source=bytes;}
@@ -31,6 +32,8 @@ export class EditorBlockReader {
       const t=built.table;
       for(const c of t.cells)cells.push({x:t.x+t.colW.slice(0,c.col).reduce((a,b)=>a+b,0),y:t.y+t.rowH.slice(0,c.row).reduce((a,b)=>a+b,0),width:t.colW.slice(c.col,c.col+c.cols).reduce((a,b)=>a+b,0),height:t.rowH.slice(c.row,c.row+c.rows).reduce((a,b)=>a+b,0)});
     }
+    // The free space around a text is measured on the displayed page, where the engine works.
+    const view=page.getViewport({scale:1}),scene:Scene={width:view.width,height:view.height,walls:segments.map(({horizontal,at,from,to})=>({horizontal,at,from,to})),cells:cells.map(c=>[c.x,c.y,right(c),bottom(c)])};
     // Vectors use displayed page coordinates; callers expose the engine paragraphs in unrotated
     // crop coordinates. Convert the parsed facts once at this owning boundary, including walls.
     if(rotation){
@@ -40,7 +43,7 @@ export class EditorBlockReader {
     }
     const spacing=await trackedItems(page);
     page.cleanup();
-    this.pages.set(key,{cells,segments,spacing});
+    this.pages.set(key,{cells,segments,spacing,scene});
     if(this.pages.size>32)this.pages.delete(this.pages.keys().next().value!);
     return groupEditorParagraphs(withSpacing(paragraphs,spacing),cells,segments);
   });
@@ -48,6 +51,8 @@ export class EditorBlockReader {
  }
  /** Letter-spaced runs of the page last read for `read` (same source and rotation). */
  spacing(pageNumber:number,rotation:number){return (this.pages.get(`${pageNumber}:${rotation}`)?.spacing??[]).filter(i=>i.tracking).map(({x,baseline,width,tracking,text})=>({x,baseline,width,tracking:Math.round(tracking*100)/100,text}));}
+ /** Page size, ruling lines and cells of a page read before with `read`. */
+ scene(pageNumber:number,rotation:number){return this.pages.get(`${pageNumber}:${rotation}`)?.scene;}
  private async release(){if(this.pdf)await this.pdf.loadingTask.destroy();this.pdf=undefined;this.source=undefined;this.pages.clear();}
  dispose(){const task=this.queue.then(()=>this.release());this.queue=task.catch(()=>{});return task;}
 }

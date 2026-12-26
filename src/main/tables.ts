@@ -1,3 +1,4 @@
+import { decorate } from './docx-flow';
 import type { PDFPageProxy } from 'pdfjs-dist/types/src/display/api';
 import { pageRuns, reconcileOcr, spacesIn, vectorShapes, type FontContext, type Run, type VectorShape } from './word-layout';
 import {strokes} from './table-geometry';
@@ -7,7 +8,7 @@ import {strokes} from './table-geometry';
  * merged; text and fill colour belong to the cell that contains them. Coordinates are page points
  * (top-left origin). */
 export interface GridPart { text: string; bold: boolean; italic: boolean; color: string; size: number; /** Its own family: a cell may mix a semibold figure with regular text. */font: string; script?: 'super' | 'sub'; link?: string; underline?: boolean; strike?: boolean }
-export interface GridText { parts: GridPart[]; text: string; font: string; size: number; bold: boolean; italic: boolean; color: string; align: 'left' | 'center' | 'right' | 'justify'; valign: 'top' | 'middle' | 'bottom'; inset?: number; /** Space above the text inside its cell, in points. */insetTop?: number; /** One line wider than its cell: it spills over the empty cells beside it, as in a spreadsheet. */overflow?: boolean }
+export interface GridText { parts: GridPart[]; text: string; font: string; size: number; bold: boolean; italic: boolean; color: string; align: 'left' | 'center' | 'right' | 'justify'; /** Alignment of each paragraph, when they differ (a label on the left over a figure on the right). */ aligns?: ('left' | 'center' | 'right')[]; valign: 'top' | 'middle' | 'bottom'; inset?: number; /** Space above the text inside its cell, in points. */insetTop?: number; /** One line wider than its cell: it spills over the empty cells beside it, as in a spreadsheet. */overflow?: boolean }
 export interface GridEdge { color: string; width: number }
 export interface GridRegion { row: number; col: number; rows: number; cols: number; fill?: string; page?: boolean; text?: GridText; borders?: { top?: GridEdge; right?: GridEdge; bottom?: GridEdge; left?: GridEdge } }
 export interface PageGrid { xs: number[]; ys: number[]; regions: GridRegion[]; width: number; height: number; tables: { row: number; col: number; rows: number; cols: number }[] }
@@ -32,6 +33,7 @@ export function cellText(runs: Run[], box: { x: number; y: number; width: number
   // In a flowing document a line that stops well short of the cell's text edge was ended on purpose
   // (form lines like "Nome:", "CPF:"); only lines that reach it wrapped.
   const lineEnd = (line: Run[]) => Math.max(...line.map((r) => r.x + r.width)), widest = Math.max(...lines.map(lineEnd)), textLeft = Math.min(...runs.map((r) => r.x));
+  const paragraphs: Run[][][] = [[]], look = (line: Run[]) => { const keys = new Set(line.filter((r) => r.text.trim()).map((r) => `${r.bold}|${r.italic}|${Math.round(r.size * 4)}`)); return keys.size === 1 ? [...keys][0]! : null; };
   lines.forEach((line, li) => {
     line.sort((a, b) => a.x - b.x);
     if (li) {
@@ -41,11 +43,15 @@ export function cellText(runs: Run[], box: { x: number; y: number; width: number
       const head = line[0]!, firstWord = head.width * (head.text.trim().split(/\s+/)[0]!.length / Math.max(1, head.text.trim().length));
       const room = box.x + box.width - (textLeft - box.x) - lineEnd(lines[li - 1]!);
       // A clearly different text size (a big figure over its caption) is a new paragraph too.
-      const breakLine = keepLines || /^[✓✔•▪●◦‣\-–—*]/.test(first) || gap > size * 1.75 || Math.abs(line[0]!.size - size) > Math.max(line[0]!.size, size) * 0.3 || /[:;]$/.test(texts[li - 1]!) || (flow && (lineEnd(lines[li - 1]!) < widest - size * 4 || room > firstWord + size * 0.3));
+      const breakLine = keepLines || /^[✓✔•▪●◦‣\-–—*]/.test(first) || gap > size * 1.75 || Math.abs(line[0]!.size - size) > Math.max(line[0]!.size, size) * 0.3 || /[:;]$/.test(texts[li - 1]!) || room > firstWord + size * 0.3 || (flow && lineEnd(lines[li - 1]!) < widest - size * 4)
+        // A label over its value: two lines, each in a look of its own.
+        || (!!look(line) && !!look(lines[li - 1]!) && look(line) !== look(lines[li - 1]!));
       // A gap of two or more line pitches held blank lines.
       const blanks = flow && gap > size * 1.75 ? Math.min(3, Math.max(1, Math.round(gap / (size * 1.22)) - 1)) : 0;
+      if (breakLine) for (let k = 0; k <= blanks; k++) paragraphs.push([]);
       { const last = parts.at(-1), plain = { ...line[0]!, script: undefined, link: undefined, underline: undefined, strike: undefined }; push(breakLine ? '\n'.repeat(1 + blanks) : ' ', last ? { ...plain, bold: last.bold, italic: last.italic, color: last.color, size: last.size, font: last.font, script: last.script, link: last.link, underline: last.underline, strike: last.strike } : plain); }
     }
+    paragraphs.at(-1)!.push(line);
     let lineText = '';
     line.forEach((run, i) => { const prev = line[i - 1], gap = prev ? run.x - (prev.x + prev.width) : 0, piece = ((i && (run.space || gap > run.size * 0.15) && !/^\s/.test(run.text) ? ' '.repeat(flow ? spacesIn(gap, run.size * 0.25) : 1) : '') + run.text).replace(i ? /$^/ : /^\s+/, ''); lineText += piece; push(i === line.length - 1 ? piece.trimEnd() : piece, run); });
     texts.push(lineText.trim());
@@ -60,6 +66,11 @@ export function cellText(runs: Run[], box: { x: number; y: number; width: number
   // Justified: in flowing text, wrapped lines (all but each paragraph's last) end at the same right edge.
   const ends = lines.map((line) => Math.max(...line.map((r) => r.x + r.width))), wrapped = ends.filter((_, i) => i < lines.length - 1 && !!texts[i] && !/[:;.]$/.test(texts[i]!));
   const justified = flow && align === 'left' && wrapped.length >= 2 && wrapped.filter((e) => right - e < Math.max(1.5, runs[0]!.size * 0.15)).length >= wrapped.length * 0.8;
+  const base = align === 'left' ? 'left' as const : align, aligns = paragraphs.map((own) => {
+    if (base !== 'left' || own.length !== 1) return base;
+    const before = Math.min(...own[0]!.map((r) => r.x)) - box.x, after = box.x + box.width - lineEnd(own[0]!);
+    return before > 12 && after < 10 && after < before * 0.35 && before > gapL + 8 ? 'right' as const : base;
+  });
   const valign = Math.abs(gapT - gapB) < Math.max(4, box.height * 0.15) ? 'middle' : gapB < gapT * 0.5 ? 'bottom' : 'top';
   // The cell's font is the one most of its characters use; bullets and ticks often come from symbol fonts.
   const weight = new Map<string, number>(), symbol = /wingdings|webdings|symbol|dingbat|zapf/i;
@@ -67,20 +78,20 @@ export function cellText(runs: Run[], box: { x: number; y: number; width: number
   const main = runs.find((r) => r.font === [...weight].sort((a, b) => b[1] - a[1])[0]?.[0]) ?? runs.find((r) => !symbol.test(r.font)) ?? sorted[0]!;
   const size = Math.max(...runs.filter((r) => r.font === main.font).map((r) => r.size));
   const chars = (pick: (r: Run) => boolean) => runs.filter(pick).reduce((n, r) => n + r.text.length, 0);
-  return { parts, text, font: main.font, size, bold: chars((r) => r.bold) > chars(() => true) / 2, italic: main.italic, color: main.color, align: justified ? 'justify' : align, valign, inset: gapL, insetTop: Math.max(0, gapT), ...(lines.length === 1 && right > box.x + box.width + 1 ? { overflow: true } : {}) };
+  return { parts, text, font: main.font, size, bold: chars((r) => r.bold) > chars(() => true) / 2, italic: main.italic, color: main.color, align: justified ? 'justify' : align, ...(!justified && new Set(aligns).size > 1 ? { aligns } : {}), valign, inset: gapL, insetTop: Math.max(0, gapT), ...(lines.length === 1 && right > box.x + box.width + 1 ? { overflow: true } : {}) };
 }
 
 /** Reads the grid of a page; null when the page has no ruled or filled structure to build on. */
-export async function pageGrid(page: PDFPageProxy, fonts?: FontContext): Promise<PageGrid | null> {
+export async function pageGrid(page: PDFPageProxy, fonts?: FontContext, /** Gradient areas as one colour, for formats that cannot hold the drawing. */ washes: { box: VectorShape['box']; color: string }[] = []): Promise<PageGrid | null> {
   const viewport = page.getViewport({ scale: 1 }), width = viewport.width, height = viewport.height, area = width * height;
-  const [vector, runs] = await Promise.all([vectorShapes(page), pageRuns(page, fonts)]);
+  const [vector, words] = await Promise.all([vectorShapes(page), pageRuns(page, fonts)]);
   // Letters drawn as outlines under OCR text are text, not filled cells.
-  const { shapes } = reconcileOcr(vector, runs).vector;
-  const parsed=strokes(shapes);
-  const fills=parsed.shades.map(s=>({...s,page:s.box.width*s.box.height>area*.9}));
+  const { shapes } = reconcileOcr(vector, words).vector;
+  const parsed=strokes(shapes),{runs,segments}=decorate(words,parsed.segments);
+  const fills=[...washes,...parsed.shades].map(s=>({...s,page:s.box.width*s.box.height>area*.9}));
   // A path may contain every border of a row. Parse its subpaths once, as Word and the editor do,
   // rather than mistaking the entire path's bounding box for one cell or discarding its borders.
-  const rules:VectorShape[]=parsed.segments.filter(s=>!s.invisible).map(s=>({segments:[],box:s.horizontal?{x:s.from,y:s.at,width:s.to-s.from,height:0}:{x:s.at,y:s.from,width:0,height:s.to-s.from},stroke:{color:s.color,alpha:1,width:s.width,dash:false}}));
+  const rules:VectorShape[]=segments.filter(s=>!s.invisible).map(s=>({segments:[],box:s.horizontal?{x:s.from,y:s.at,width:s.to-s.from,height:0}:{x:s.at,y:s.from,width:0,height:s.to-s.from},stroke:{color:s.color,alpha:1,width:s.width,dash:false}}));
   const cells = fills.filter((f) => !f.page && f.box.width >= 2.5 && f.box.height >= 2.5);
   if (cells.length + rules.length < 3) return null;
   const xs = cluster([0, width, ...cells.flatMap((f) => [f.box.x, f.box.x + f.box.width]), ...rules.filter((r) => r.box.width < 1.5).map((r) => r.box.x)]).filter((x) => x >= -1 && x <= width + 1);
@@ -88,12 +99,37 @@ export async function pageGrid(page: PDFPageProxy, fonts?: FontContext): Promise
   if (xs.length < 4 || ys.length < 4) return null;
   // Text above and below the drawn structure has no lines to separate it: each printed line gets a row of
   // its own there, as a spreadsheet lists text, instead of sharing one tall cell.
-  const drawnY = [...cells.flatMap((f) => [f.box.y, f.box.y + f.box.height]), ...rules.flatMap((r) => [r.box.y, r.box.y + r.box.height])], drawnTop = Math.min(...drawnY), drawnBottom = Math.max(...drawnY);
-  const loose = new Set<number>(), bands: { top: number; bottom: number }[] = [];
-  for (const run of [...runs].filter((r) => r.text.trim() && (r.baseline < drawnTop - 1 || r.baseline - r.size * 0.7 > drawnBottom + 1)).sort((a, b) => a.baseline - b.baseline)) {
+  const drawn = [...cells.map((f) => [f.box.y, f.box.y + f.box.height]), ...rules.map((r) => [r.box.y, r.box.y + r.box.height])].sort((a, b) => a[0]! - b[0]!), structure: { top: number; bottom: number }[] = [];
+  // A tall gap between two drawn parts is text of its own too: paragraphs between a heading's box and a table.
+  for (const [top, bottom] of drawn as [number, number][]) { const last = structure.at(-1); if (last && top - last.bottom < 60) last.bottom = Math.max(last.bottom, bottom); else structure.push({ top, bottom }); }
+  const loose = new Set<number>(), bands: { top: number; bottom: number; first: { top: number; bottom: number }; runs: Run[] }[] = [];
+  for (const run of [...runs].filter((r) => r.text.trim() && !structure.some((s) => r.baseline >= s.top - 1 && r.baseline - r.size * 0.7 <= s.bottom + 1)).sort((a, b) => a.baseline - b.baseline)) {
     const top = run.baseline - run.size * 0.8, bottom = run.baseline + run.size * 0.22, last = bands.at(-1);
-    if (last && top < last.bottom - run.size * 0.3) last.bottom = Math.max(last.bottom, bottom); else bands.push({ top, bottom });
+    // Compared with the row's first piece: columns printed a little out of step must not chain into one tall row.
+    if (last && Math.min(bottom, last.first.bottom) - Math.max(top, last.first.top) > Math.min(bottom - top, last.first.bottom - last.first.top) * 0.35) { last.top = Math.min(last.top, top); last.bottom = Math.max(last.bottom, bottom); last.runs.push(run); }
+    else bands.push({ top, bottom, first: { top, bottom }, runs: [run] });
   }
+  // Text columns: a white gutter running through several rows in a row keeps its sides in separate cells.
+  const gutters: { at: number; top: number; bottom: number }[] = [];
+  let open: { from: number; to: number; rows: typeof bands }[] = [];
+  const close = (g: typeof open[number]) => { if (g.rows.length >= 3) gutters.push({ at: (g.from + g.to) / 2, top: g.rows[0]!.top, bottom: g.rows.at(-1)!.bottom }); };
+  for (const [i, band] of bands.entries()) {
+    const line = [...band.runs].sort((a, b) => a.x - b.x), gaps: { from: number; to: number }[] = [];
+    let reach = -Infinity;
+    for (const r of line) { if (Number.isFinite(reach) && r.x - reach > r.size * 0.9) gaps.push({ from: reach, to: r.x }); reach = Math.max(reach, r.x + r.width); }
+    if (i && band.top - bands[i - 1]!.bottom > 40) { open.forEach(close); open = []; }
+    const next: typeof open = [], used = new Set<number>();
+    for (const g of open) {
+      const at = gaps.findIndex((o) => Math.min(o.to, g.to) - Math.max(o.from, g.from) > 6);
+      if (at < 0) { close(g); continue; }
+      used.add(at); next.push({ from: Math.max(gaps[at]!.from, g.from), to: Math.min(gaps[at]!.to, g.to), rows: [...g.rows, band] });
+    }
+    gaps.forEach((g, k) => { if (!used.has(k)) next.push({ ...g, rows: [band] }); });
+    open = next;
+  }
+  open.forEach(close);
+  for (const g of gutters) if (!xs.some((x) => Math.abs(x - g.at) <= TOLERANCE)) xs.push(g.at);
+  xs.sort((a, b) => a - b);
   for (const [i, band] of bands.entries()) {
     const previous = bands[i - 1], edge = previous && band.top - previous.bottom < 40 ? (previous.bottom + band.top) / 2 : band.top - 1;
     for (const y of [edge, ...(bands[i + 1] && bands[i + 1]!.top - band.bottom < 40 ? [] : [band.bottom + 1])]) if (!ys.some((v) => Math.abs(v - y) <= TOLERANCE)) { ys.push(y); loose.add(y); }
@@ -111,7 +147,7 @@ export async function pageGrid(page: PDFPageProxy, fonts?: FontContext): Promise
     ? Math.abs(r.box.x - at) <= TOLERANCE && r.box.y <= from + TOLERANCE && r.box.y + r.box.height >= to - TOLERANCE
     : Math.abs(r.box.y - at) <= TOLERANCE && r.box.x <= from + TOLERANCE && r.box.x + r.box.width >= to - TOLERANCE;
   // A wall separates two neighbouring grid cells when different fills own them or a rule runs between them.
-  const wallRight = (r: number, c: number) => owner[r]![c] !== owner[r]![c + 1] || rules.some((x) => covered(x, 'x', xs[c + 1]!, ys[r]!, ys[r + 1]!));
+  const wallRight = (r: number, c: number) => owner[r]![c] !== owner[r]![c + 1] || rules.some((x) => covered(x, 'x', xs[c + 1]!, ys[r]!, ys[r + 1]!)) || gutters.some((g) => Math.abs(g.at - xs[c + 1]!) <= TOLERANCE && (ys[r]! + ys[r + 1]!) / 2 > g.top && (ys[r]! + ys[r + 1]!) / 2 < g.bottom);
   const wallBelow = (r: number, c: number) => loose.has(ys[r + 1]!) || owner[r]![c] !== owner[r + 1]![c] || rules.some((x) => covered(x, 'y', ys[r + 1]!, xs[c]!, xs[c + 1]!));
   // Text belongs to the grid cell holding the centre of each run.
   const textAt: Run[][][] = Array.from({ length: R }, () => Array.from({ length: C }, () => []));
@@ -151,8 +187,10 @@ export async function pageGrid(page: PDFPageProxy, fonts?: FontContext): Promise
     regions.push({ row: r, col: c, rows, cols, borders: Object.values(borders).some(Boolean) ? borders : undefined, fill: fill && fill !== '#ffffff' ? fill : undefined, page: own >= 0 && all[own]!.page, text: cellText(runsIn.length ? runsIn : [], box) });
   }
   // Tables: the bounding box of the non-page cells and rules, for formats that keep the rest as layout.
-  const xsT = [...cells.flatMap((f) => [f.box.x, f.box.x + f.box.width]), ...rules.map((r) => r.box.x), ...rules.map((r) => r.box.x + r.box.width)];
-  const ysT = [...cells.flatMap((f) => [f.box.y, f.box.y + f.box.height]), ...rules.map((r) => r.box.y), ...rules.map((r) => r.box.y + r.box.height)];
+  // A rule standing alone (a cutting line, one under a title) belongs to the page, not to the table.
+  const uprights = rules.filter((r) => r.box.width < 1.5 && r.box.height > 1.5), framing = uprights.length || cells.length ? rules.filter((r) => r.box.height > 1.5 || uprights.some((u) => u.box.x >= r.box.x - TOLERANCE && u.box.x <= r.box.x + r.box.width + TOLERANCE && u.box.y <= r.box.y + TOLERANCE && u.box.y + u.box.height >= r.box.y - TOLERANCE) || cells.some((f) => f.box.x < r.box.x + r.box.width && f.box.x + f.box.width > r.box.x && r.box.y >= f.box.y - TOLERANCE && r.box.y <= f.box.y + f.box.height + TOLERANCE)) : rules;
+  const xsT = [...cells.flatMap((f) => [f.box.x, f.box.x + f.box.width]), ...framing.map((r) => r.box.x), ...framing.map((r) => r.box.x + r.box.width)];
+  const ysT = [...cells.flatMap((f) => [f.box.y, f.box.y + f.box.height]), ...framing.map((r) => r.box.y), ...framing.map((r) => r.box.y + r.box.height)];
   const tables = xsT.length ? [{ col: snap(xs, Math.min(...xsT)), row: snap(ys, Math.min(...ysT)), cols: Math.max(1, snap(xs, Math.max(...xsT)) - snap(xs, Math.min(...xsT))), rows: Math.max(1, snap(ys, Math.max(...ysT)) - snap(ys, Math.min(...ysT))) }] : [];
   return { xs, ys, regions, width, height, tables };
 }

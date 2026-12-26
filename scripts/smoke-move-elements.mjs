@@ -26,8 +26,8 @@ try{
  await revised(async()=>{await page.keyboard.down('Alt');await drag(b.x+30,b.y+8,60*scale,25*scale);await page.screenshot({path:'evidence/ui/move-1-arrastando.png'});await page.mouse.up();await page.keyboard.up('Alt');});
  let to=await find('vizinho');check('arrastar o texto direto, sem abrir a edição',near(to.rect.x-from.rect.x,60)&&near(to.rect.y-from.rect.y,25),{from:from.rect,to:to.rect});
  check('depois de solto o texto continua escolhido',await sheet.locator('.source-box.text.picked').count()===1&&!await page.locator('.source-editor').count());
- from=to;await revised(async()=>{await page.keyboard.press('Shift+ArrowDown');await page.keyboard.press('ArrowLeft');});
- to=await find('vizinho');check('setas ajustam o texto escolhido',near(to.rect.y-from.rect.y,10,.5)&&near(to.rect.x-from.rect.x,-1,.5),{from:from.rect,to:to.rect});
+ from=to;await revised(async()=>{await page.keyboard.press('Shift+ArrowUp');await page.keyboard.press('ArrowLeft');});
+ to=await find('vizinho');check('setas ajustam o texto escolhido',near(to.rect.y-from.rect.y,-10,.5)&&near(to.rect.x-from.rect.x,-1,.5),{from:from.rect,to:to.rect});
  let count=(await texts()).length;await revised(()=>page.keyboard.press('Delete'));
  check('Delete exclui o texto escolhido',!await find('vizinho')&&(await texts()).length===count-1,await texts());
  await revised(()=>page.keyboard.press('ControlOrMeta+z'));check('Desfazer traz o texto de volta',!!await find('vizinho'));

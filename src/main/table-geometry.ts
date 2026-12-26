@@ -1,7 +1,7 @@
 import type {Run, VectorShape} from './word-layout';
 import {cellText, type GridEdge, type GridRegion, type GridTable} from './tables';
 type Box = {x:number;y:number;width:number;height:number};
-interface Segment { horizontal:boolean;at:number;from:number;to:number;color:string;width:number;invisible?:boolean }
+interface Segment { dash?: boolean; horizontal:boolean;at:number;from:number;to:number;color:string;width:number;invisible?:boolean }
 export const TOL = 2.5;
 const white = (c: string) => /^#f[a-f0-9]f[a-f0-9]f[a-f0-9]$/i.test(c);
 function cluster(values: number[]) {
@@ -23,11 +23,40 @@ function pieces(shape: VectorShape): Box[] {
   flush();
   return boxes;
 }
+/** Whether a path has a slanted straight side: a turned frame or an arrow is a drawing, neither border nor shading. */
+function slanted(shape: VectorShape) {
+  let from: { x: number; y: number } | null = null, start: { x: number; y: number } | null = null;
+  const tilt = (a: { x: number; y: number } | null, b: { x: number; y: number } | null) => !!a && !!b && Math.abs(a.x - b.x) > 1.5 && Math.abs(a.y - b.y) > 1.5;
+  for (const s of shape.segments) {
+    if (s.op === 'Z') { if (tilt(from, start)) return true; from = start; continue; }
+    if (s.op === 'L' && tilt(from, s)) return true;
+    from = { x: s.x, y: s.y }; if (s.op === 'M') start = from;
+  }
+  return false;
+}
+/** Areas printed as bar codes: many thin upright bars of one height, side by side. */
+export function barcodes(shapes: VectorShape[]): Box[] {
+  const rows = new Map<string, Box[]>();
+  for (const shape of shapes) if (shape.fill || shape.stroke) for (const b of pieces(shape)) if (b.height > 12 && b.width <= 6 && b.height > b.width * 4) { const key = `${Math.round(b.y)}|${Math.round(b.height)}`; rows.set(key, [...(rows.get(key) ?? []), b]); }
+  const out: Box[] = [];
+  for (const bars of rows.values()) {
+    bars.sort((a, b) => a.x - b.x);
+    for (let start = 0, i = 1; i <= bars.length; i++) {
+      if (i < bars.length && bars[i]!.x - bars[i - 1]!.x - bars[i - 1]!.width < 12) continue;
+      if (i - start >= 20) out.push({ x: bars[start]!.x, y: bars[start]!.y, width: bars[i - 1]!.x + bars[i - 1]!.width - bars[start]!.x, height: bars[start]!.height });
+      start = i;
+    }
+  }
+  return out;
+}
 /** Border segments and cell shadings of a page's vector art. */
 export function strokes(shapes: VectorShape[]) {
   const segments: Segment[] = [], shades: { box: Box; color: string }[] = [];
   let decorative = 0;
+  const codes = barcodes(shapes), coded = (b: Box) => codes.some((c) => b.x >= c.x - 1 && b.y >= c.y - 1 && b.x + b.width <= c.x + c.width + 1 && b.y + b.height <= c.y + c.height + 1);
   for (const shape of shapes) {
+    if (coded(shape.box)) continue;
+    if (slanted(shape)) { if (Math.max(shape.box.width, shape.box.height) > 4) decorative++; continue; }
     const curved = shape.segments.some((s) => s.op === 'C');
     const parts = pieces(shape);
     // A filled ring (an outer outline with the inside cut out, like a callout's border) is a border,
@@ -51,7 +80,7 @@ export function strokes(shapes: VectorShape[]) {
       }
       if (shape.stroke && shape.stroke.alpha > 0.5 && !curved) {
         const { color, width } = shape.stroke;
-        if (b.height <= TOL && b.width > 4) segments.push({ horizontal: true, at: b.y + b.height / 2, from: b.x, to: b.x + b.width, color, width });
+        if (b.height <= TOL && b.width > 4) segments.push({ horizontal: true, at: b.y + b.height / 2, from: b.x, to: b.x + b.width, color, width, ...(shape.stroke.dash ? { dash: true } : {}) });
         else if (b.width <= TOL && b.height > 4) segments.push({ horizontal: false, at: b.x + b.width / 2, from: b.y, to: b.y + b.height, color, width });
         else if (b.width > 4 && b.height > 4) segments.push({ horizontal: true, at: b.y, from: b.x, to: b.x + b.width, color, width }, { horizontal: true, at: b.y + b.height, from: b.x, to: b.x + b.width, color, width }, { horizontal: false, at: b.x, from: b.y, to: b.y + b.height, color, width }, { horizontal: false, at: b.x + b.width, from: b.y, to: b.y + b.height, color, width });
       } else if (shape.stroke && curved) decorative++;

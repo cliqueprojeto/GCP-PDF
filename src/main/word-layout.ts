@@ -1,4 +1,4 @@
-import { createCanvas } from '@napi-rs/canvas';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { PDFDocument, PDFName, PDFRawStream, PDFDict, PDFArray, PDFRef, ParseSpeeds, decodePDFRawStream, type PDFContext } from 'pdf-lib';
 import { Document, Packer, Paragraph, TextRun, ImageRun, ExternalHyperlink, UnderlineType, type ParagraphChild, AlignmentType, FrameAnchorType, FrameWrap, HeightRule, HorizontalPositionRelativeFrom, VerticalPositionRelativeFrom, TextWrappingType, SectionType, LineRuleType, Table, TableRow, TableCell, WidthType, TableLayoutType, TableAnchorType, OverlapType, VerticalAlign, BorderStyle, ShadingType, PageNumber, type ISectionOptions } from 'docx';
 import { pageGrid, tableOf, insideTable, type GridTable, type GridEdge } from './tables';
@@ -6,7 +6,7 @@ import { shapeRun, shapeMarker, injectShapes } from './docx-shapes';
 import type { PDFPageProxy } from 'pdfjs-dist/types/src/display/api';
 import { inspectPage, loadPdf, pdfjs } from './conversion';
 import { faceBytes, faceFor, faceForPostscript, fontFamilies } from './fonts';
-import { letterSpacing, locateGlyphs, pageGlyphs } from './text-spacing';
+import { letterSpacing, locateGlyphs, pageGlyphs, colourCuts } from './text-spacing';
 import { embeddedFaces, type EmbeddedFace } from './embedded-fonts';
 import { bodyStyle, flowPage, flowSection, type FlowPage } from './docx-flow';
 
@@ -45,11 +45,12 @@ function rectangle(path: { segments: Segment[]; box: Box }) {
 /** Reads the page's vector art from the PDF.js operator list. `supported` is false when the page uses
  * something a PowerPoint shape cannot reproduce faithfully (gradients, patterns, clipped vectors,
  * soft masks or too many paths); such pages keep their vectors in the slide background. */
-export async function vectorShapes(page: PDFPageProxy): Promise<{ supported: boolean; shapes: VectorShape[]; reason?: string; firstRaster?:number;lastRaster?:number; /** Areas painted with gradients or patterns. */ painted: Box[] }> {
+export async function vectorShapes(page: PDFPageProxy): Promise<{ supported: boolean; shapes: VectorShape[]; reason?: string; firstRaster?:number;lastRaster?:number; /** Areas painted with gradients or patterns. */ painted: Box[]; /** Every area with something left out of `shapes`. */ lost?: Box[] }> {
   const list = await page.getOperatorList(), viewport = page.getViewport({ scale: 1 }), area = viewport.width * viewport.height;
   type State = { ctm: Matrix; fill: string; stroke: string; fillAlpha: number; strokeAlpha: number; width: number; dash: boolean; clip: Box | null; clipComplex:boolean; pattern: boolean; masked:boolean; blended:boolean };
   let state: State = { ctm: [...viewport.transform] as Matrix, fill: '#000000', stroke: '#000000', fillAlpha: 1, strokeAlpha: 1, width: 1, dash: false, clip: null, clipComplex:false,pattern: false, masked:false,blended:false };
-  const stack: State[] = [], shapes: VectorShape[] = [], painted: Box[] = [];
+  const stack: State[] = [], shapes: VectorShape[] = [], painted: Box[] = [], lost: Box[] = [];
+  const lose = (b: Box) => { const seen = state.clip ? intersect(b, state.clip) : b; if (seen.width > 0 && seen.height > 0) lost.push(seen); };
   let unsupportedReason:string|undefined,firstRaster=Infinity,lastRaster=-1;
   let pending: { segments: Segment[]; box: VectorShape['box'] } | null = null, clipNext = false, paths = 0;
   for (let i = 0; i < list.fnArray.length; i++) {
@@ -69,11 +70,12 @@ export async function vectorShapes(page: PDFPageProxy): Promise<{ supported: boo
       case OP.setGState:
         for (const [key, value] of (args[0] ?? []) as [string, unknown][]) {
           if (key === 'ca') state.fillAlpha = Number(value); else if (key === 'CA') state.strokeAlpha = Number(value);
+          else if (key === 'LW') state.width = Number(value) || 0; else if (key === 'D') state.dash = Array.isArray(value) && Array.isArray(value[0]) && value[0].length > 0;
           else if (key === 'SMask') {state.masked=!!value;if(value)unsupportedReason ??= 'máscara suave';}
           else if(key==='BM'){state.blended=value!=='source-over'&&value!=='Normal';if(state.blended)unsupportedReason??='mistura de cores';}
         }
         break;
-      case OP.shadingFill: unsupportedReason ??= 'degradê';firstRaster=Math.min(firstRaster,i);lastRaster=i; painted.push(state.clip ?? { x: 0, y: 0, width: viewport.width, height: viewport.height }); break;
+      case OP.shadingFill: lose({ x: 0, y: 0, width: viewport.width, height: viewport.height }); unsupportedReason ??= 'degradê';firstRaster=Math.min(firstRaster,i);lastRaster=i; painted.push(state.clip ?? { x: 0, y: 0, width: viewport.width, height: viewport.height }); break;
       case OP.constructPath: {
         const path = paths++;
         const paint = args[0] as number, data = (Array.isArray(args[1]) ? args[1][0] : args[1]) as ArrayLike<number> | undefined;
@@ -99,11 +101,11 @@ export async function vectorShapes(page: PDFPageProxy): Promise<{ supported: boo
         const filled = [OP.fill, OP.eoFill, OP.fillStroke, OP.eoFillStroke, OP.closeFillStroke, OP.closeEOFillStroke].includes(paint);
         const stroked = [OP.stroke, OP.closeStroke, OP.fillStroke, OP.eoFillStroke, OP.closeFillStroke, OP.closeEOFillStroke].includes(paint);
         if ((filled || stroked) && pending) {
-          if(state.masked||state.blended||state.clipComplex){if(state.clipComplex)unsupportedReason??='recorte';firstRaster=Math.min(firstRaster,i);lastRaster=i;pending=null;break;}
-          if (state.pattern && filled) { unsupportedReason ??= 'padrão';firstRaster=Math.min(firstRaster,i);lastRaster=i; painted.push(state.clip ? intersect(pending.box, state.clip) : pending.box); pending=null; break; }
+          if(state.masked||state.blended||state.clipComplex){if(state.clipComplex)unsupportedReason??='recorte';firstRaster=Math.min(firstRaster,i);lastRaster=i;lose(pending.box);pending=null;break;}
+          if (state.pattern && filled) { unsupportedReason ??= 'padrão';firstRaster=Math.min(firstRaster,i);lastRaster=i; painted.push(state.clip ? intersect(pending.box, state.clip) : pending.box); lose(pending.box); pending=null; break; }
           if (state.clip && !inside(pending.box, state.clip)) {
             // Rectangles are cut to the clip exactly; other shapes would show what the clip hides.
-            if (!rectangle(pending)||stroked) { unsupportedReason ??= 'recorte';firstRaster=Math.min(firstRaster,i);lastRaster=i; pending = null; break; }
+            if (!rectangle(pending)||stroked) { unsupportedReason ??= 'recorte';firstRaster=Math.min(firstRaster,i);lastRaster=i; lose(pending.box); pending = null; break; }
             const b = intersect(pending.box, state.clip);
             if (b.width <= 0 || b.height <= 0) { pending = null; break; }
             pending = { box: b, segments: [{ op: 'M', x: b.x, y: b.y }, { op: 'L', x: b.x + b.width, y: b.y }, { op: 'L', x: b.x + b.width, y: b.y + b.height }, { op: 'L', x: b.x, y: b.y + b.height }, { op: 'Z' }] };
@@ -120,7 +122,7 @@ export async function vectorShapes(page: PDFPageProxy): Promise<{ supported: boo
       case OP.endPath: pending = null; break;
     }
   }
-  return { supported: !unsupportedReason, shapes, painted,firstRaster,lastRaster, ...(unsupportedReason?{reason:unsupportedReason}:{}) };
+  return { supported: !unsupportedReason, shapes, painted, lost,firstRaster,lastRaster, ...(unsupportedReason?{reason:unsupportedReason}:{}) };
 }
 
 /** Replaces every path-painting operator with `n` (end path, paint nothing), outside strings and inline images. */
@@ -353,13 +355,22 @@ export async function pageRuns(page: PDFPageProxy, fonts: FontContext = new Font
     // A replacement font is wider or narrower than the original: spacing between its letters gives back the
     // printed width, so lines break where they broke in the PDF instead of spilling onto extra pages.
     const fitted = !spaced && substituted ? await fitTracking(style.family, style.bold, style.italic, item.str, item.width, size * scale) : undefined;
-    runs.push({ text: spaced?.text ?? item.str, x: t[4], baseline: t[5], width: Math.max(item.width, 0.5), size, font: style.family, bold: style.bold, italic: style.italic, color, space: pendingSpace, ...(spaced ? { tracking: spaced.tracking } : fitted ? { tracking: fitted } : {}), ...(Math.abs(scale - 1) > 0.02 ? { scale } : {}) });
+    const whole: Run = { text: spaced?.text ?? item.str, x: t[4], baseline: t[5], width: Math.max(item.width, 0.5), size, font: style.family, bold: style.bold, italic: style.italic, color, space: pendingSpace, ...(spaced ? { tracking: spaced.tracking } : fitted ? { tracking: fitted } : {}), ...(Math.abs(scale - 1) > 0.02 ? { scale } : {}) };
+    const cuts = spaced ? [] : colourCuts(palette, at, item.str);
+    if (!cuts.length) runs.push(whole);
+    else {
+      const letters = [...item.str], marks = [{ offset: 0, share: 0, color }, ...cuts, { offset: letters.length, share: 1, color }];
+      for (let k = 0; k < marks.length - 1; k++) {
+        const from = marks[k]!, to = marks[k + 1]!, part = letters.slice(from.offset, to.offset).join('');
+        if (part.trim()) runs.push({ ...whole, text: part, x: whole.x + whole.width * from.share, width: Math.max(0.5, whole.width * (to.share - from.share)), color: from.color, space: k ? /\s$/.test(letters[from.offset - 1] ?? '') && !/\s$/.test(runs.at(-1)?.text ?? '') : whole.space });
+      }
+    }
     pendingSpace = false;
   }
   return markScripts(await linkRuns(page, runs));
 }
 /** Relative width of a character in a proportional font, to place a cut inside a run without its font. */
-const charWeight = (c: string) => (/[iljtfrI.,;:!|'’ ]/.test(c) ? 0.5 : /[mwMW@—]/.test(c) ? 1.5 : /[A-Z0-9]/.test(c) ? 1.15 : 1);
+export const charWeight = (c: string) => (/[iljtfrI.,;:!|'’ ]/.test(c) ? 0.5 : /[mwMW@—]/.test(c) ? 1.5 : /[A-Z0-9]/.test(c) ? 1.15 : 1);
 /** Cuts a run at the given x positions, at the nearest character; the pieces keep the run's exact span. */
 export function splitRun(run: Run, cuts: number[]): Run[] {
   const chars = [...run.text], total = chars.reduce((n, c) => n + charWeight(c), 0) || 1, edges: number[] = [];
@@ -585,6 +596,43 @@ async function artwork(page: PDFPageProxy, dpi: number, erase: Run[] = [], omit:
   for (let i = 0; i < data.length && !ink; i += 4) if (transparent?data[i+3]!>0:data[i]! < 248 || data[i + 1]! < 248 || data[i + 2]! < 248) ink = true;
   return ink ? transparent?canvas.toBuffer('image/png'):canvas.toBuffer('image/jpeg', 88) : null;
 }
+/** The shapes a page keeps beside its table. Rounded boxes stay as drawn, since a cell has only square corners:
+ * the cell over one gives up its own colour. */
+function withoutTable(shapes: VectorShape[], table: GridTable | null): VectorShape[] {
+  if (!table) return shapes;
+  const left = (c: number) => table.x + table.colW.slice(0, c).reduce((a, b) => a + b, 0), top = (r: number) => table.y + table.rowH.slice(0, r).reduce((a, b) => a + b, 0);
+  return shapes.filter((v) => {
+    if (!insideTable(table, v.box)) return true;
+    if (!v.segments.some((s) => s.op === 'C') || v.box.width < 20 || v.box.height < 10) return false;
+    for (const cell of table.cells) {
+      const x = left(cell.col), y = top(cell.row), near = (a: number, b: number) => Math.abs(a - b) < 3;
+      if (near(x, v.box.x) && near(y, v.box.y) && near(left(cell.col + cell.cols), v.box.x + v.box.width) && near(top(cell.row + cell.rows), v.box.y + v.box.height)) { delete cell.fill; delete cell.borders; }
+    }
+    return true;
+  });
+}
+/** Pictures of the areas whose drawing has no shape equivalent, with the shapes that touch them (`used`). */
+async function artworkPieces(page: PDFPageProxy, dpi: number, shapes: VectorShape[]): Promise<{ images: { bytes: Buffer; x: number; y: number; width: number; height: number }[]; used: Set<number> }> {
+  const { lost = [], shapes: drawn } = await vectorShapes(page), used = new Set<number>(), view = page.getViewport({ scale: 1 });
+  const touch = (a: Box, b: Box) => a.x < b.x + b.width + 1 && b.x < a.x + a.width + 1 && a.y < b.y + b.height + 1 && b.y < a.y + a.height + 1;
+  const join = (a: Box, b: Box): Box => { const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y); return { x, y, width: Math.max(a.x + a.width, b.x + b.width) - x, height: Math.max(a.y + a.height, b.y + b.height) - y }; };
+  const areas = lost.map((b) => intersect(b, { x: 0, y: 0, width: view.width, height: view.height })).filter((b) => b.width > 0.5 && b.height > 0.5);
+  if (!areas.length) return { images: [], used };
+  for (let again = true; again;) {
+    again = false;
+    for (let i = 0; i < areas.length; i++) for (let j = areas.length - 1; j > i; j--) if (touch(areas[i]!, areas[j]!)) { areas[i] = join(areas[i]!, areas[j]!); areas.splice(j, 1); again = true; }
+    for (const shape of shapes) { if (used.has(shape.path!)) continue; const at = areas.findIndex((a) => touch(a, shape.box)); if (at >= 0) { used.add(shape.path!); areas[at] = join(areas[at]!, shape.box); again = true; } }
+  }
+  const whole = await artwork(page, dpi, [], new Set(drawn.filter((v) => !used.has(v.path!)).map((v) => v.path!)), true);
+  if (!whole) return { images: [], used: new Set() };
+  const sheet = await loadImage(whole), k = dpi / 72, images = [];
+  for (const area of areas) {
+    const x = Math.max(0, area.x - 1), y = Math.max(0, area.y - 1), width = Math.min(view.width - x, area.width + 2), height = Math.min(view.height - y, area.height + 2), canvas = createCanvas(Math.max(1, Math.round(width * k)), Math.max(1, Math.round(height * k)));
+    canvas.getContext('2d').drawImage(sheet, x * k, y * k, width * k, height * k, 0, 0, canvas.width, canvas.height);
+    images.push({ bytes: canvas.toBuffer('image/png'), x, y, width, height });
+  }
+  return { images, used };
+}
 /**
  * Pages whose letters are drawn as outlines (no text in the PDF, as "Microsoft Print to PDF" makes them) get
  * their words from OCR. Word and outlines are reconciled so nothing shows twice:
@@ -697,8 +745,15 @@ export async function toDocxLayout(bytes: Uint8Array, dpi: number, warnings: str
           // Decorative graphics of a text page (frames, curves, bars, icons) become editable shapes too; what
           // the text already rebuilds (tables, rules) is not drawn twice.
           const rebuilt = flow.items.filter((item) => item.kind === 'table' || item.kind === 'columns' || item.kind === 'rule');
-          const covered = (b: { x: number; y: number; width: number; height: number }) => rebuilt.some((item) => b.y + b.height > item.top - 2 && b.y < item.bottom + 2);
-          const decor = editable.has(i - 1) ? vectors[i - 1]!.shapes.filter((v) => !covered(v.box)) : [];
+          const covered = (b: { x: number; y: number; width: number; height: number }) => rebuilt.some((item) => b.y + b.height / 2 > item.top - 2 && b.y + b.height / 2 < item.bottom + 2);
+          let decor = vectors[i - 1]!.shapes.filter((v) => !covered(v.box) && !flow.markers?.has(v.path!));
+          // What no shape can carry (gradients, clipped drawings) goes in as pictures of just those areas.
+          if (!editable.has(i - 1)) {
+            const artPage = await art.getPage(i), pieces = await artworkPieces(artPage, Math.min(dpi, 200), decor);
+            decor = decor.filter((v) => !pieces.used.has(v.path!));
+            for (const image of pieces.images) flow.items.push({ kind: 'stamp', top: image.y, bottom: image.y + image.height, image, behind: true });
+            flow.items.sort((a, b) => a.top - b.top); artPage.cleanup();
+          }
           if (decor.length) { shapeRuns.set(i, decor.map((v, n) => shapeRun(v, shapeId++, n * 2)).join('')); shapeCount += decor.length; flowMarkers.push(shapeMarker(i)); } else flowMarkers.push(undefined);
           page.cleanup(); continue;
         }
@@ -719,7 +774,7 @@ export async function toDocxLayout(bytes: Uint8Array, dpi: number, warnings: str
       // only separated by horizontal rules stay as positioned text over editable shapes.
       const candidate = grid ? tableOf(grid) : null, table = candidate && realTable(candidate) ? candidate : null;
       const runs = table ? allRuns.filter((r) => !insideTable(table, { x: r.x, y: r.baseline - r.size * 0.7, width: Math.min(r.width, 1), height: r.size * 0.6 })) : allRuns;
-      const shapes = (editable.has(i - 1) ? vectors[i - 1]!.shapes : promoted).filter((v) => !table || !insideTable(table, v.box));
+      const shapes = withoutTable(editable.has(i - 1) ? vectors[i - 1]!.shapes : promoted, table);
       const children: (Paragraph | Table)[] = [];
       // The page's shapes, in painting order, anchored by one run that the finished document receives.
       if (shapes.length) { const key = i; shapeRuns.set(key, shapes.map((v, n) => shapeRun(v, shapeId++, n * 2)).join('')); shapeCount += shapes.length; children.push(new Paragraph({ spacing: { before: 0, after: 0, line: 20, lineRule: LineRuleType.EXACT }, children: [new TextRun({ text: shapeMarker(key), size: 2 })] })); }
@@ -781,7 +836,8 @@ function addSlideTable(slide: any, t: GridTable, sx: number, sy: number) {
       border: [edge(cell.borders?.top), edge(cell.borders?.right), edge(cell.borders?.bottom), edge(cell.borders?.left)],
       align: text?.align ?? 'left', valign: text?.valign ?? 'top', fontFace: text?.font, fontSize: text ? Math.max(1, text.size * sy) : 10, color: text ? hex6(text.color) : undefined,
     };
-    const content = text ? text.parts.flatMap((part) => part.text.split('\n').map((piece, k, all) => ({ text: piece, options: { bold: part.bold, italic: part.italic, color: hex6(part.color), fontSize: Math.max(1, part.size * sy), fontFace: part.font || text.font, ...slideMarks(part), breakLine: k < all.length - 1 } }))) : '';
+    let paragraph = 0;
+    const content = text ? text.parts.flatMap((part) => part.text.split('\n').map((piece, k, all) => ({ text: piece, options: { ...(text.aligns ? { align: text.aligns[k ? ++paragraph : paragraph] } : {}), bold: part.bold, italic: part.italic, color: hex6(part.color), fontSize: Math.max(1, part.size * sy), fontFace: part.font || text.font, ...slideMarks(part), breakLine: k < all.length - 1 } }))) : '';
     rows[cell.row]!.push({ text: content, options });
   }
   slide.addTable(rows, { x: inch(t.x * sx), y: inch(t.y * sy), w: inch(t.width * sx), colW: t.colW.map((w) => inch(w * sx)), rowH: t.rowH.map((h) => inch(h * sy)), autoPage: false });
@@ -812,12 +868,13 @@ export function wordTable(t: GridTable, inline?: { indent: number; padding: numb
       // A floating (laid-out) table puts the text where the PDF shows it: the measured top inset, and lines at
       // a fixed pitch so a cell holds exactly what it held on the page.
       const before = () => (!paragraphs.length ? (inline ? twip(inline.paddingTop ?? 0) : text && text.valign === 'top' ? twip(Math.max(0, (text.insetTop ?? 0) - text.size * 0.25)) : 0) : 0);
+      const side = () => { const own = text?.aligns?.[paragraphs.length]; return own === 'right' ? AlignmentType.RIGHT : own === 'center' ? AlignmentType.CENTER : own === 'left' ? AlignmentType.LEFT : align; };
       const pitch = !inline && text ? { line: Math.max(40, Math.round(text.size * 1.2 * 20)), lineRule: LineRuleType.EXACT } : {};
       for (const part of text?.parts ?? []) part.text.split('\n').forEach((piece, k) => {
-        if (k > 0) { paragraphs.push(new Paragraph({ alignment: align, spacing: { before: before(), after: 0, ...pitch }, children: current })); current = []; }
+        if (k > 0) { paragraphs.push(new Paragraph({ alignment: side(), spacing: { before: before(), after: 0, ...pitch }, children: current })); current = []; }
         if (piece) { const run = new TextRun({ text: piece, bold: part.bold, italics: part.italic, color: hex6(part.color), size: Math.max(2, Math.round(part.size * 2)), font: part.font || text!.font, ...runMarks(part) }); current.push(part.link ? new ExternalHyperlink({ link: part.link, children: [run] }) : run); }
       });
-      paragraphs.push(new Paragraph({ alignment: align, spacing: { before: before(), after: 0, ...pitch }, children: current }));
+      paragraphs.push(new Paragraph({ alignment: side(), spacing: { before: before(), after: 0, ...pitch }, children: current }));
       return new TableCell({
         columnSpan: cell.cols > 1 ? cell.cols : undefined, rowSpan: cell.rows > 1 ? cell.rows : undefined,
         width: { size: twip(t.colW.slice(cell.col, cell.col + cell.cols).reduce((a, b) => a + b, 0)), type: WidthType.DXA },
@@ -899,7 +956,7 @@ export async function toPptxLayout(bytes: Uint8Array, dpi: number, warnings: str
       // A ruled/filled table becomes a native PowerPoint table; its cell shapes and text are not repeated.
       const table = grid ? tableOf(grid) : null;
       const runs = table ? allRuns.filter((r) => !insideTable(table, { x: r.x, y: r.baseline - r.size * 0.7, width: Math.min(r.width, 1), height: r.size * 0.6 })) : allRuns;
-      const vector = (editable.has(i - 1) ? vectors[i - 1]!.shapes : promoted).filter((v) => !table || !insideTable(table, v.box));
+      const vector = withoutTable(editable.has(i - 1) ? vectors[i - 1]!.shapes : promoted, table);
       // A filled box covering the page is the page colour: it becomes the slide background, not a shape.
       // Opaque fills covering the page at the bottom of the stack: the last one is the visible page colour.
       let pageFills = 0;

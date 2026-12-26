@@ -38,6 +38,18 @@ export function locateGlyphs(glyphs:PageGlyphs,needle:string[],cursor:number) {
  return -1;
 }
 
+/** Where the colour changes inside a text item: PDF.js joins words of one font even when one of them is red.
+ * Offsets count characters of `str`; `share` is the part of the printed width that comes before. */
+export function colourCuts(glyphs:PageGlyphs,at:number,str:string):{offset:number;share:number;color:string}[] {
+ const chars=[...str],seen:number[]=[];chars.forEach((c,i)=>{if(c.trim())seen.push(i);});
+ if(at<0||seen.length<2||seen.some((i,k)=>glyphs.chars[at+k]!==chars[i]))return [];
+ const reach=[0];for(let k=0;k<seen.length;k++)reach.push(reach[k]!+(k?glyphs.spaceBefore[at+k]??0:0)+(glyphs.advance[at+k]??0));
+ const total=reach.at(-1)!;if(!(total>0))return [];
+ const cuts:{offset:number;share:number;color:string}[]=[];
+ for(let k=1;k<seen.length;k++)if(glyphs.colors[at+k]!==glyphs.colors[at+k-1])cuts.push({offset:seen[k]!,share:(reach[k]!+(glyphs.spaceBefore[at+k]??0))/total,color:glyphs.colors[at+k]!});
+ return cuts;
+}
+
 /** Letter spacing (points) of one text item and its true text, measured as the item's printed width
  * minus the glyphs' own advances, spread over the gaps between glyphs. Word spacing of justified prose
  * also widens an item, so a run with real spaces counts as tracked only when PDF.js had to invent

@@ -104,7 +104,7 @@ jobs:
     name: Testar no ${{ matrix.nome }}
     needs: app
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 65
     strategy:
       fail-fast: false
       matrix:
@@ -133,8 +133,16 @@ jobs:
       - run: sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)"
       - name: Sistema iPadOS 16.4
         if: matrix.pasta == 'ipad-antigo'
-        timeout-minutes: 15
-        run: xcodebuild -downloadPlatform iOS -buildVersion 16.4 > /dev/null
+        timeout-minutes: 30
+        # O serviço de simuladores às vezes ainda não responde numa máquina recém-ligada: acorda e tenta de novo.
+        run: |
+          sudo xcodebuild -runFirstLaunch || true
+          for n in 1 2 3 4; do
+            xcrun simctl list runtimes || true
+            if xcodebuild -downloadPlatform iOS -buildVersion 16.4 > /dev/null; then exit 0; fi
+            echo "Tentativa $n sem resposta"; sudo killall -9 com.apple.CoreSimulator.CoreSimulatorService || true; sleep 30
+          done
+          exit 1
       - name: Testar o aplicativo
         timeout-minutes: 30
         run: node tests/ios/run.mjs "$APP" testes-ios evidencias/${{ matrix.pasta }} "${{ matrix.aparelho }}" ${{ matrix.opcoes }}

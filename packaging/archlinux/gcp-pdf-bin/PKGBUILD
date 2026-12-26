@@ -1,7 +1,7 @@
 # Maintainer: Bruno Albertini <cliqueprojeto@users.noreply.github.com>
 # Official upstream binary, repackaged for pacman. See packaging/archlinux/README.md.
 pkgname=gcp-pdf-bin
-pkgver=0.18.0
+pkgver=0.19.0
 pkgrel=1
 pkgdesc='Local PDF editor and reader with OCR, forms and signatures'
 arch=('x86_64')
@@ -17,7 +17,7 @@ backup=('etc/pacman.d/gcp-pdf-mirrorlist')
 source=("https://github.com/cliqueprojeto/GCP-PDF/releases/download/v$pkgver/GCP-PDF-$pkgver-linux-amd64.deb"
         "LICENSE-$pkgver::https://raw.githubusercontent.com/cliqueprojeto/GCP-PDF/v$pkgver/LICENSE"
         'gcp-pdf-mirrorlist')
-sha256sums=('af92502eeb9ade16abba74644e8c1909880cb692373a5856b3c8b6da6d4f7fdf'
+sha256sums=('b6103b89ae5545539e3527e9e61356766b09465da061745fb8c0a39734442fe6'
             '3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986'
             '1479ccb5c0a4d3e1e76a250d4c1cf309221fb7437a64e90867c590d2c10476d3')
 

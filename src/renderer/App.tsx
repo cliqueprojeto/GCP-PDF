@@ -801,6 +801,19 @@ export default function App() {
   ];
   usePinchZoom(viewerHost, zoom, setZoom, isMobileDevice() && !!doc);
   // On a phone the comment card and the comments sheet never show together (the same thread twice).
+  // On a Mac, Home, End, Page Up and Page Down inside a text scroll the document away from what is being written.
+  useEffect(() => {
+    const keep = (e: KeyboardEvent) => {
+      const at = e.target as HTMLElement | null;
+      if (e.ctrlKey || e.metaKey || e.altKey || !at?.closest?.(".page-sheet, .source-editor") || !(at.isContentEditable || at.tagName === "TEXTAREA")) return;
+      if (e.key === "PageUp" || e.key === "PageDown") { e.preventDefault(); return; }
+      if (e.key !== "Home" && e.key !== "End") return;
+      e.preventDefault();
+      getSelection()?.modify(e.shiftKey ? "extend" : "move", e.key === "Home" ? "backward" : "forward", "lineboundary");
+    };
+    window.addEventListener("keydown", keep, true);
+    return () => window.removeEventListener("keydown", keep, true);
+  }, []);
   useEffect(() => { if (compact && openNote) setSideOpen(false); }, [compact, openNote]);
   // A tool that acts on the page (a signature to place, a stamp, a field) needs the page: the sheet steps aside.
   useEffect(() => { if (compact && tool.kind !== "select" && tool.kind !== "edit") setSideOpen(false); }, [compact, tool.kind]);

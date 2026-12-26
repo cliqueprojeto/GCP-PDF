@@ -8,7 +8,8 @@ import ExcelJS from 'exceljs';
 import { pageGrid, type PageGrid } from './tables';
 import PptxGenJS from 'pptxgenjs';
 import type { ExportOptions } from '../shared/types';
-import { toDocxLayout, toPptxLayout, turnedText, turnedBox, type OcrRuns, type Run as LayoutRun, type TurnedText } from './word-layout';
+import { toDocxLayout, toPptxLayout, turnedText, turnedBox, type OcrRuns, type Run as LayoutRun, type TurnedText, vectorShapes} from './word-layout';
+import {barcodes} from './table-geometry';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist/types/src/display/api';
 
 const localRequire = createRequire(typeof __filename === 'string' ? __filename : pathToFileURL(resolve('package.json')));
@@ -235,7 +236,7 @@ const argb=(hex:string)=>'FF'+hex.replace('#','').toUpperCase();
 /** Writes a page grid as a worksheet: one sheet column per grid column, merges, fills, fonts, wrap. */
 function gridSheet(sheet:ExcelJS.Worksheet,grid:PageGrid,images:{x:number;y:number;width:number;height:number;id:number}[],turned:TurnedText[]=[]) {
   // Rows after the last text or cell fill are page background only: not exported, as in Acrobat.
-  const used=grid.regions.filter(r=>r.text||(r.fill&&!r.page)),lastRow=Math.max(0,...used.map(r=>r.row+r.rows)),rows=Math.max(1,lastRow);
+  const used=grid.regions.filter(r=>r.text||(r.fill&&!r.page)),under=(v:number)=>{let i=0;while(i<grid.ys.length-2&&v>grid.ys[i+1]!)i++;return i+1;},lastRow=Math.max(0,...used.map(r=>r.row+r.rows),...images.map(m=>under(m.y+m.height))),rows=Math.max(1,lastRow);
   sheet.columns=grid.xs.slice(0,-1).map((x,c)=>({width:Math.max(1,(grid.xs[c+1]!-x)/PT_PER_CHAR)}));
   for(let r=0;r<rows;r++)sheet.getRow(r+1).height=Math.min(409,Math.max(4,grid.ys[r+1]!-grid.ys[r]!));
   for(const region of grid.regions) {
@@ -246,9 +247,9 @@ function gridSheet(sheet:ExcelJS.Worksheet,grid:PageGrid,images:{x:number;y:numb
     if(region.borders){const side=(e?:{color:string;width:number})=>e?{style:(e.width>=2.5?'thick':e.width>=1.4?'medium':'thin') as ExcelJS.BorderStyle,color:{argb:argb(e.color)}}:undefined;cell.border={top:side(region.borders.top),bottom:side(region.borders.bottom),left:side(region.borders.left),right:side(region.borders.right)};}
     const t=region.text;if(!t)continue;
     const parsed=t.text.includes('\n')?{value:t.text}:spreadsheetValue(t.text);
-    const mixed=t.parts.length>1&&t.parts.some(p=>p.bold!==t.parts[0]!.bold||p.color!==t.parts[0]!.color||p.italic!==t.parts[0]!.italic||p.font!==t.parts[0]!.font||p.size!==t.parts[0]!.size);
-    cell.value=mixed&&typeof parsed.value==='string'?{richText:t.parts.map(p=>({text:p.text,font:{name:p.font||t.font,size:Math.round(p.size*10)/10,bold:p.bold,italic:p.italic,color:{argb:argb(p.color)}}}))}:parsed.value;if(parsed.format)cell.numFmt=parsed.format;
-    cell.font={name:t.font,size:Math.round(t.size*10)/10,bold:t.bold,italic:t.italic,color:{argb:argb(t.color)}};
+    const mixed=t.parts.length>1&&t.parts.some(p=>p.bold!==t.parts[0]!.bold||p.color!==t.parts[0]!.color||p.italic!==t.parts[0]!.italic||p.font!==t.parts[0]!.font||p.size!==t.parts[0]!.size||p.script!==t.parts[0]!.script||!p.underline!==!t.parts[0]!.underline||!p.strike!==!t.parts[0]!.strike);
+    cell.value=mixed&&typeof parsed.value==='string'?{richText:t.parts.map(p=>({text:p.text,font:{name:p.font||t.font,size:Math.round(p.size*10)/10,bold:p.bold,italic:p.italic,color:{argb:argb(p.color)},...(p.underline?{underline:true}:{}),...(p.strike?{strike:true}:{}),...(p.script?{vertAlign:p.script==='super'?'superscript' as const:'subscript' as const}:{})}}))}:parsed.value;if(parsed.format)cell.numFmt=parsed.format;
+    cell.font={name:t.font,size:Math.round(t.size*10)/10,bold:t.bold,italic:t.italic,color:{argb:argb(t.color)},...(t.parts.every(p=>p.underline)?{underline:true}:{}),...(t.parts.every(p=>p.strike)?{strike:true}:{})};
     // A one-line text wider than its cell spills over the empty cells beside it instead of wrapping.
     cell.alignment={horizontal:typeof parsed.value==='number'&&t.align==='left'?'right':t.align,vertical:t.valign==='middle'?'middle':t.valign,wrapText:!t.overflow};
   }
@@ -264,6 +265,23 @@ function gridSheet(sheet:ExcelJS.Worksheet,grid:PageGrid,images:{x:number;y:numb
   // Pictures float over the cells at their place on the page.
   const at=(edges:number[],v:number)=>{let i=0;while(i<edges.length-2&&v>edges[i+1]!)i++;return i+Math.max(0,Math.min(1,(v-edges[i]!)/((edges[i+1]!-edges[i]!)||1)));};
   for(const image of images)sheet.addImage(image.id,{tl:{col:at(grid.xs,image.x),row:at(grid.ys,image.y)} as never,ext:{width:image.width*96/72,height:image.height*96/72}});
+}
+type Area={x:number;y:number;width:number;height:number};
+/** Areas that overlap become one. */
+function joinBoxes(boxes:Area[]):Area[] {
+  const out=[...boxes];
+  for(let again=true;again;){again=false;for(let i=0;i<out.length;i++)for(let j=out.length-1;j>i;j--){const a=out[i]!,b=out[j]!;if(a.x>b.x+b.width||b.x>a.x+a.width||a.y>b.y+b.height||b.y>a.y+a.height)continue;const x=Math.min(a.x,b.x),y=Math.min(a.y,b.y);out[i]={x,y,width:Math.max(a.x+a.width,b.x+b.width)-x,height:Math.max(a.y+a.height,b.y+b.height)-y};out.splice(j,1);again=true;}}
+  return out;
+}
+/** Pictures of parts of a page, as printed. */
+async function pagePieces(page:PDFPageProxy,areas:Area[]):Promise<PageImage[]> {
+  if(!areas.length)return [];
+  const k=200/72,view=page.getViewport({scale:k}),canvas=createCanvas(Math.ceil(view.width),Math.ceil(view.height));await page.render({canvas:canvas as never,canvasContext:canvas.getContext('2d') as never,viewport:view,background:'white'}).promise;
+  return areas.map(area=>{
+    const x=Math.max(0,area.x-1),y=Math.max(0,area.y-1),width=Math.min(view.width/k-x,area.width+2),height=Math.min(view.height/k-y,area.height+2),piece=createCanvas(Math.max(1,Math.round(width*k)),Math.max(1,Math.round(height*k)));
+    piece.getContext('2d').drawImage(canvas,x*k,y*k,width*k,height*k,0,0,piece.width,piece.height);
+    return {bytes:piece.toBuffer('image/png'),x,y,width,height};
+  });
 }
 async function toXlsx(pdf:PDFDocumentProxy,dpi:number,warnings:string[],onProgress?:((message:string)=>void),ocr:OcrRuns=new Map()) {
   const workbook=new ExcelJS.Workbook();workbook.creator='Bruno Albertini | Gestão Cultural Pro';workbook.company='Gestão Cultural Pro';
@@ -284,9 +302,23 @@ async function toXlsx(pdf:PDFDocumentProxy,dpi:number,warnings:string[],onProgre
       warnings.push(`A página ${i} foi mantida como imagem na planilha, com a aparência original; o texto reconhecido por OCR está na aba "Texto ${i}".`);
       data.page.cleanup();continue;
     }
-    const grid=await pageGrid(data.page).catch(()=>null);
+    // Cells hold one colour: a gradient becomes its average, so light text on it can still be read.
+    const art=await vectorShapes(data.page).catch(()=>undefined),lost=art?.lost??[],areas=lost.filter(b=>b.width>20&&b.height>8).slice(0,200),washes:{box:typeof lost[number];color:string}[]=[];
+    if(areas.length){
+      const view=data.page.getViewport({scale:.5}),canvas=createCanvas(Math.ceil(view.width),Math.ceil(view.height)),context=canvas.getContext('2d');await data.page.render({canvas:canvas as never,canvasContext:context as never,viewport:view,background:'white'}).promise;
+      for(const box of areas){
+        const x=Math.max(0,Math.floor(box.x/2)),y=Math.max(0,Math.floor(box.y/2)),w=Math.min(canvas.width-x,Math.ceil(box.width/2)),h=Math.min(canvas.height-y,Math.ceil(box.height/2));if(w<1||h<1)continue;
+        const pixels=context.getImageData(x,y,w,h).data,sum=[0,0,0];for(let k=0;k<pixels.length;k+=4)for(let c=0;c<3;c++)sum[c]!+=pixels[k+c]!;
+        const mean=sum.map(v=>Math.round(v/(pixels.length/4)));if(mean.every(v=>v>244))continue;
+        washes.push({box,color:'#'+mean.map(v=>v.toString(16).padStart(2,'0')).join('')});
+      }
+    }
+    // Bar codes and drawings without words of their own have no cell to become: they go in as pictures.
+    const wordless=(b:typeof lost[number])=>!data.lines.some(line=>line.runs.some(r=>Math.abs(r.angle)<.5&&r.x<b.x+b.width&&r.x+r.width>b.x&&line.y<b.y+b.height-1&&line.y+line.height>b.y+1));
+    const drawings=await pagePieces(data.page,[...barcodes(art?.shapes??[]),...joinBoxes(lost.filter(b=>b.width>8&&b.height>8)).filter(b=>b.width*b.height<data.width*data.height*.6)].filter(wordless).slice(0,60));
+    const grid=await pageGrid(data.page,undefined,washes.filter(w=>!wordless(w.box))).catch(()=>null);
     if(grid&&grid.regions.some(r=>r.text)) {
-      const images=data.images.filter(im=>im.width>8&&im.height>8).map(im=>({x:im.x,y:im.y,width:im.width,height:im.height,id:workbook.addImage({buffer:im.bytes as any,extension:"png"})}));
+      const images=[...data.images,...drawings].filter(im=>im.width>8&&im.height>8).map(im=>({x:im.x,y:im.y,width:im.width,height:im.height,id:workbook.addImage({buffer:im.bytes as any,extension:"png"})}));
       gridSheet(sheet,grid,images,await turnedText(data.page).catch(()=>[]));gridPages++;data.page.cleanup();continue;
     }
     sheet.views=[{showGridLines:true}];
@@ -299,16 +331,22 @@ async function toXlsx(pdf:PDFDocumentProxy,dpi:number,warnings:string[],onProgre
     } else {
       sheet.columns=anchors.map((x,index)=>({width:Math.max(8,Math.min(80,((anchors[index+1]??data.width-18)-x)/7))}));
       let rowNumber=1,previousBottom=rows[0]?.line.y??0;
+      const placed:{y:number;row:number}[]=[];
       for(const row of rows) {
         const gap=row.line.y-previousBottom;
-        if(gap>row.line.fontSize*1.8){sheet.getRow(rowNumber).height=Math.min(90,gap);rowNumber++;}
-        const excelRow=sheet.getRow(rowNumber++);excelRow.height=Math.max(14,row.line.height*1.1);
+        if(gap>row.line.fontSize*1.8){sheet.getRow(rowNumber).height=Math.min(400,gap);rowNumber++;}
+        const excelRow=sheet.getRow(rowNumber++);excelRow.height=Math.max(14,row.line.height*1.1);placed.push({y:row.line.y,row:rowNumber-2});
         for(const cell of row.cells) {
           const index=anchors.reduce((best,x,j)=>Math.abs(x-cell.x)<Math.abs(anchors[best]-cell.x)?j:best,0),excelCell=excelRow.getCell(index+1),parsed=spreadsheetValue(cell.text);
           if(excelCell.value){excelCell.value=String(excelCell.value)+' '+cell.text;continue;}
           excelCell.value=parsed.value;excelCell.font={name:cell.font,size:Math.max(8,Math.min(30,cell.fontSize)),bold:cell.bold};excelCell.alignment={vertical:'top',wrapText:true,horizontal:typeof parsed.value==='number'?'right':'left'};if(parsed.format)excelCell.numFmt=parsed.format;
         }
         previousBottom=row.line.y+row.line.height;
+      }
+      // Pictures and drawings go beside the text they were printed next to.
+      for(const image of [...data.images,...drawings].filter(im=>im.width>8&&im.height>8)){
+        const next=placed.findIndex(p=>p.y>=image.y),row=next<0?rowNumber:placed[next]!.row,before=next>0?placed[next-1]!:undefined,gap=before&&placed[next]!.row-before.row>1,column=Math.max(0,anchors.filter(x=>x<=image.x+4).length-1);
+        const id=workbook.addImage({buffer:image.bytes as any,extension:'png'});sheet.addImage(id,{tl:{col:column,row:gap?row-1:row} as never,ext:{width:image.width*96/72,height:image.height*96/72}});
       }
       // Text printed at an angle has no row of its own among the lines: it follows them, turned as printed.
       for(const t of await turnedText(data.page).catch(()=>[])){const cell=sheet.getRow(rowNumber++).getCell(1);cell.value=t.text;cell.font={name:t.font,size:Math.max(8,Math.min(30,t.size)),bold:t.bold,italic:t.italic};cell.alignment={textRotation:Math.max(-90,Math.min(90,Math.round(-t.angle))),vertical:'middle'};}

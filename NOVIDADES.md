@@ -17,3 +17,8 @@ Escreva aqui embaixo:
 - Remover ficou direto: Delete, a lixeira ao lado da caixa, o botão direito ou apagar todas as letras.
 - Corrigido: depois de Desfazer, os elementos da página não podiam mais ser movidos.
 - Corrigido: blocos de várias linhas não podiam ser editados em PDFs assinados digitalmente.
+- Conversão para Word: degradês, desenhos recortados, molduras inclinadas e marcadores de lista desenhados não se perdem mais; palavras coloridas no meio da frase mantêm a cor; valores à direita continuam à direita; páginas curtas não geram página extra.
+- Conversão para Excel: texto em colunas não se mistura mais, cartões com letra branca ficam legíveis, e imagens, desenhos e códigos de barras entram na planilha.
+- Conversão para PowerPoint: códigos de barras, linhas de corte e quadros arredondados são mantidos; rótulo e valor ficam em linhas separadas, como no PDF.
+- Celular: a página aberta aparece inteira na largura da tela mesmo quando o PDF tem páginas deitadas, e o botão Aplicar da edição de texto ocupa a linha toda.
+- Mac: as teclas Home, End, Page Up e Page Down não tiram mais a página do lugar durante a edição de um texto.

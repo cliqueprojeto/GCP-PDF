@@ -71,6 +71,13 @@ export const Viewer = forwardRef<ViewerHandle, Props>(function Viewer(props, han
       const ref = doc.pages[current.current] ?? doc.pages[0];
       if (!ref || !scroller.current) return null;
       const g = geometry(ref), size = displaySize(g, totalRotation(ref, g), 1);
+      // A wider page elsewhere in the document widens the column: bring the page being fitted to the middle.
+      if (!spread) setTimeout(() => {
+        const host = scroller.current, node = host?.querySelector<HTMLElement>(`[data-page="${current.current + 1}"]`);
+        if (!host || !node) return;
+        const at = node.getBoundingClientRect(), view = host.getBoundingClientRect();
+        host.scrollLeft += at.left + at.width / 2 - view.left - host.clientWidth / 2;
+      }, 80);
       return Math.max(0.25, Math.min(4, (scroller.current.clientWidth - margin() - (spread ? 24 : 0)) / (size.width * (spread ? 2 : 1))));
     },
   }));

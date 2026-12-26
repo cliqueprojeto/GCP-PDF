@@ -1,7 +1,7 @@
 import {TOL,strokes,frames,frameTable} from './table-geometry';
 import { Paragraph, TextRun, ImageRun, HorizontalPositionRelativeFrom, VerticalPositionRelativeFrom, TextWrappingType, AlignmentType, BorderStyle, LineRuleType, PageNumber, Header, Footer, TabStopType, type Table, type ParagraphChild } from 'docx';
 import type { PDFPageProxy } from 'pdfjs-dist/types/src/display/api';
-import { buildBlocks, buildLines, hex6, lineRuns, pageRuns, splitRun, turnedImage, turnedText, vectorShapes, wordTable, type Block, type FontContext, type Line, type Run } from './word-layout';
+import { charWeight, buildBlocks, buildLines, hex6, lineRuns, pageRuns, splitRun, turnedImage, turnedText, vectorShapes, wordTable, type Block, type FontContext, type Line, type Run, type VectorShape } from './word-layout';
 import { cellText, type GridRegion, type GridTable } from './tables';
 
 /** A flowing Word document, the way desktop converters rebuild text documents: real margins, paragraphs
@@ -16,13 +16,13 @@ export type FlowItem =
   | { kind: 'table'; top: number; bottom: number; table: GridTable; padding: number; paddingTop: number }
   | { kind: 'image'; top: number; bottom: number; image: PageImage }
   /** Text printed at an angle, kept as a picture at its place on the page. */
-  | { kind: 'stamp'; top: number; bottom: number; image: PageImage }
-  | { kind: 'rule'; top: number; bottom: number; x: number; width: number; color: string; thickness: number }
+  | { kind: 'stamp'; top: number; bottom: number; image: PageImage; /** Artwork, which stays under the text. */ behind?: boolean }
+  | { kind: 'rule'; top: number; bottom: number; x: number; width: number; color: string; thickness: number; dash?: boolean }
   /** Pieces of text side by side on one line ("Title | Subtitle", "site … Page 1"): one paragraph with tab stops. */
   | { kind: 'line'; top: number; bottom: number; blocks: Block[] }
   /** Side-by-side text columns: a borderless table keeps them next to each other. */
   | { kind: 'columns'; top: number; bottom: number; table: GridTable };
-export interface FlowPage { width: number; height: number; items: FlowItem[]; runs: Run[]; /** 1-based page number in the PDF. */ number: number }
+export interface FlowPage { width: number; height: number; items: FlowItem[]; runs: Run[]; /** 1-based page number in the PDF. */ number: number; /** Paths that were list bullets and are now text. */ markers?: Set<number> }
 
 const white = (c: string) => /^#f[a-f0-9]f[a-f0-9]f[a-f0-9]$/i.test(c);
 const MARKER = /^(\d{1,3}[.)]|[a-z][.)]|[ivx]{1,4}[.)]|[•▪●◦‣\-–—*✓✔])$/i;
@@ -31,15 +31,31 @@ function listOf(block: Block) {
   const first = block.lines[0]!, runs = first.runs, head = runs[0]!.text.trim().split(/\s+/)[0]!;
   if (!MARKER.test(head)) return undefined;
   const rest = runs[0]!.text.trim().slice(head.length).trim() ? undefined : runs[1];
-  const textX = rest ? rest.x : runs[0]!.x + runs[0]!.width * (head.length + 1) / Math.max(1, runs[0]!.text.trim().length);
+  const size = (text: string) => [...text].reduce((n, c) => n + charWeight(c), 0);
+  const textX = rest ? rest.x : runs[0]!.x + runs[0]!.width * size(head + ' ') / Math.max(1, size(runs[0]!.text.trim()));
   return { marker: head, textX };
+}
+
+/** Bullets drawn as small dots or squares, as browsers print them, read as the characters they stand for. */
+export function drawnBullets(shapes: VectorShape[], runs: Run[]): { runs: Run[]; markers: Set<number> } {
+  const markers = new Set<number>(), found: Run[] = [];
+  for (const shape of shapes) {
+    const { x, y, width, height } = shape.box, paint = shape.fill ?? shape.stroke;
+    if (shape.path === undefined || !paint || paint.alpha < 0.5 || width < 1.2 || width > 8 || Math.abs(width - height) > 0.8) continue;
+    const middle = y + height / 2, row = runs.filter((r) => middle < r.baseline - r.size * 0.08 && middle > r.baseline - r.size * 0.75).sort((a, b) => a.x - b.x), next = row.find((r) => r.x > x + width - 0.5);
+    if (!next || next.x - x - width > next.size * 2.2 || width > next.size * 0.55 || row.some((r) => r.x < x && r.x + r.width > x - next.size * 1.5)) continue;
+    const round = shape.segments.some((s) => s.op === 'C');
+    markers.add(shape.path); found.push({ text: !round ? '▪' : shape.fill ? '•' : '◦', x, baseline: next.baseline, width, size: next.size, font: 'Arial', bold: false, italic: false, color: paint.color, space: false });
+  }
+  return { runs: found.length ? [...runs, ...found].sort((a, b) => a.baseline - b.baseline || a.x - b.x) : runs, markers };
 }
 
 /** Reads one page as flowing content, or null when it is artwork (large pictures, decorative shapes,
  * a page colour) that only positioned layout reproduces. */
 export async function flowPage(page: PDFPageProxy, fonts: FontContext, images: PageImage[], number = page.pageNumber): Promise<FlowPage | null> {
   const viewport = page.getViewport({ scale: 1 }), width = viewport.width, height = viewport.height, area = width * height;
-  const [{ shapes, painted, reason }, printed] = await Promise.all([vectorShapes(page), pageRuns(page, fonts)]);
+  const [{ shapes: all, painted, reason }, words] = await Promise.all([vectorShapes(page), pageRuns(page, fonts)]);
+  const { runs: printed, markers } = drawnBullets(all, words), shapes = markers.size ? all.filter((v) => !markers.has(v.path!)) : all;
   // Gradients and patterns over a real part of the page (a cover, a banner) are artwork; a small one (inside a
   // logo) is not. Soft masks and too many shapes mean designed artwork too.
   // A page that is mostly turned text (a landscape table printed sideways) is not a text document.
@@ -61,7 +77,7 @@ export async function flowPage(page: PDFPageProxy, fonts: FontContext, images: P
     const built = frameTable(frame, shades, runs);
     if (built) { tables.push(built.table); items.push({ kind: 'table', top: built.table.y, bottom: built.table.y + built.table.height, table: built.table, padding: built.padding, paddingTop: built.paddingTop }); continue; }
     // A lone long line (a rule under a title, above the footer).
-    for (const s of frame) if (s.horizontal && !s.invisible && s.to - s.from > width * 0.2) items.push({ kind: 'rule', top: s.at - s.width / 2, bottom: s.at + s.width / 2, x: s.from, width: s.to - s.from, color: s.color, thickness: s.width });
+    for (const s of frame) if (s.horizontal && !s.invisible && s.to - s.from > width * 0.2) items.push({ kind: 'rule', top: s.at - s.width / 2, bottom: s.at + s.width / 2, x: s.from, width: s.to - s.from, color: s.color, thickness: s.width, ...(s.dash ? { dash: true } : {}) });
   }
   const inTable = (b: Box) => tables.some((t) => b.x >= t.x - TOL && b.y >= t.y - TOL && b.x + b.width <= t.x + t.width + TOL && b.y + b.height <= t.y + t.height + TOL);
   // Coloured boxes outside tables are artwork Word paragraphs cannot carry.
@@ -108,7 +124,7 @@ export async function flowPage(page: PDFPageProxy, fonts: FontContext, images: P
   // Drawn forms (fill-in lines, checkbox grids) and side-by-side text columns keep their look only with
   // positioned layout; a text document has at most a few rules (under a title, above the footer).
   if (laid.filter((i) => i.kind === 'rule').length > 3 || laid.some((i) => i.kind === 'columns')) return null;
-  return { width, height, items: laid, runs, number };
+  return { width, height, items: laid, runs, number, markers };
 }
 type Stroke = ReturnType<typeof strokes>['segments'][number];
 /** Marks the text that a thin horizontal line underlines or strikes through, cutting runs where the line
@@ -292,7 +308,8 @@ export function flowSection(pages: FlowPage[], totalPages = pages.length, marker
   // The body starts below the header: Word pushes it there anyway, and spacing is measured from it.
   const headerBottom = header.length ? Math.max(...header.map((i) => i.bottom)) + 3 : 0;
   const top = Math.max(18, headerBottom, firsts.length ? Math.min(...firsts) : height * 0.1);
-  const bottom = Math.max(18, height - Math.max(...inText.map((items) => items.at(-1)?.bottom ?? 0)) - 2);
+  // A short page is not a reason for a huge margin: the text needs room to grow, and the breaks are explicit.
+  const bottom = Math.min(56, Math.max(18, height - Math.max(...inText.map((items) => items.at(-1)?.bottom ?? 0)) - 2));
   const headerTop = header.length ? Math.max(0, Math.min(...header.map((i) => i.top))) : undefined;
   const footerItems = [...footer, ...(pageNumber ? [pageNumber] : [])];
   const footerTop = footerItems.length ? Math.min(...footerItems.map((i) => i.top)) : undefined, footerBottom = footerItems.length ? Math.max(...footerItems.map((i) => i.bottom)) : undefined;
@@ -334,7 +351,7 @@ export function flowSection(pages: FlowPage[], totalPages = pages.length, marker
   const rule = (item: Extract<FlowItem, { kind: 'rule' }>, before: number, pageBreak: boolean) => new Paragraph({
     indent: { left: twip(item.x - left), right: twip(left + contentWidth - (item.x + item.width)) }, pageBreakBefore: pageBreak,
     spacing: { before: twip(Math.max(0, before - 1)), after: 0, line: 20, lineRule: LineRuleType.EXACT },
-    border: { bottom: { style: BorderStyle.SINGLE, size: Math.max(2, Math.min(96, Math.round(item.thickness * 8))), color: hex6(item.color), space: 0 } },
+    border: { bottom: { style: item.dash ? BorderStyle.DASHED : BorderStyle.SINGLE, size: Math.max(2, Math.min(96, Math.round(item.thickness * 8))), color: hex6(item.color), space: 0 } },
     children: [new TextRun({ text: '', size: 2 })],
   });
   /** Pieces on one line: the first at its indent, the others at tab stops where they start (a piece ending
@@ -357,7 +374,7 @@ export function flowSection(pages: FlowPage[], totalPages = pages.length, marker
       if (item.kind === 'stamp') {
         // Floats at its place on the page, anchored to a hairline paragraph that takes no room in the text.
         const m = item.image;
-        out.push(new Paragraph({ pageBreakBefore: breakNext, spacing: { before: 0, after: 0, line: 20, lineRule: LineRuleType.EXACT }, children: [new ImageRun({ type: 'png', data: m.bytes, transformation: { width: m.width * 96 / 72, height: m.height * 96 / 72 }, floating: { horizontalPosition: { relative: HorizontalPositionRelativeFrom.PAGE, offset: Math.round(m.x * 12700) }, verticalPosition: { relative: VerticalPositionRelativeFrom.PAGE, offset: Math.round(m.y * 12700) }, allowOverlap: true, wrap: { type: TextWrappingType.NONE } } })] }));
+        out.push(new Paragraph({ pageBreakBefore: breakNext, spacing: { before: 0, after: 0, line: 20, lineRule: LineRuleType.EXACT }, children: [new ImageRun({ type: 'png', data: m.bytes, transformation: { width: m.width * 96 / 72, height: m.height * 96 / 72 }, floating: { horizontalPosition: { relative: HorizontalPositionRelativeFrom.PAGE, offset: Math.round(m.x * 12700) }, verticalPosition: { relative: VerticalPositionRelativeFrom.PAGE, offset: Math.round(m.y * 12700) }, allowOverlap: true, ...(item.behind ? { behindDocument: true } : {}), wrap: { type: TextWrappingType.NONE } } })] }));
         breakNext = false; continue;
       }
       const before = Math.max(0, item.top - previous);

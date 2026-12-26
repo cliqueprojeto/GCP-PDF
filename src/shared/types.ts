@@ -15,7 +15,7 @@ export type MarkupStyle='highlight'|'underline'|'strike'|'squiggly';
 /** Objects drawn over a page. Coordinates are PDF points in the page's unrotated space, measured from
  * the top-left corner of its crop box, so they follow the page when it is rotated or moved. */
 export type PageObject={id:string;page:string}&(
- |{kind:'text';x:number;y:number;width:number;height:number;text:string;size:number;color:string;font:FontFamily;bold:boolean;italic:boolean;align:'left'|'center'|'right';rotation:number}
+ |{kind:'text';x:number;y:number;width:number;height:number;text:string;size:number;color:string;font:FontFamily;bold:boolean;italic:boolean;align:'left'|'center'|'right'|'justify';rotation:number}
  |{kind:'image';x:number;y:number;width:number;height:number;asset:string;rotation:number}
  |{kind:'shape';shape:ShapeKind;x:number;y:number;width:number;height:number;points?:Point[];stroke:string;fill:string|null;strokeWidth:number;opacity:number;measure?:MeasureKind}
  |{kind:'ink';points:Point[];stroke:string;strokeWidth:number;opacity:number}
@@ -55,7 +55,7 @@ export interface UpdateStatus {frequency:UpdatePreferences['frequency'];lastChec
 export interface UpdateInfo {version:string;current:string;notes:string;published:string;size:number;assetUrl:string;assetName:string;sha256?:string;manual?:boolean}
 export interface WorkspaceState {windowId:number;documents:DocumentInfo[];activeDocumentId?:string;theme:Theme;quickActions:boolean;themeChosen?:boolean}
 /** An existing paragraph or image of a page, in the page's unrotated top-left space. */
-export interface SourceParagraph {index:number;text:string;rect:Rect;size:number;font:string;family?:string;bold:boolean;italic:boolean;color:string;/** Fill colour the page prints most of the paragraph with, when it could be read. */ink?:string;/** Letter spacing in points, when the printed text is tracked. */tracking?:number;/** Horizontal text scale (1 = none). */scale?:number;/** Baseline pitch as a multiple of the size, for several lines. */lineSpacing?:number;members?:SourceParagraph[]}
+export interface SourceParagraph {index:number;text:string;rect:Rect;size:number;font:string;family?:string;bold:boolean;italic:boolean;color:string;/** Fill colour the page prints most of the paragraph with, when it could be read. */ink?:string;/** Letter spacing in points, when the printed text is tracked. */tracking?:number;/** Horizontal text scale (1 = none). */scale?:number;/** Baseline pitch as a multiple of the size, for several lines. */lineSpacing?:number;/** Free space around the text, on the unrotated page. */room?:Rect;/** Edge that stays in place when the width changes. */anchor?:'left'|'center'|'right';members?:SourceParagraph[]}
 export interface SourceImage {index:number;rect:Rect}
 /** Whole-document operations applied by the editing engine (one undo step each). `pages` are 0-based
  * positions in the document; left out, the operation covers every page. */
@@ -69,7 +69,7 @@ export interface PdfAResult {path:string|null;/** What the conversion could not 
 /** A letter-spaced text run as printed (unrotated top-left points): its true words and its spacing. */
 export interface TrackedText {x:number;baseline:number;width:number;tracking:number;text:string}
 export interface SourceObjects {generation:number;paragraphs:SourceParagraph[];images:SourceImage[];spacing?:TrackedText[]}
-export interface ParagraphEdit {paragraph:number;text?:string;size?:number;bold?:boolean;italic?:boolean;underline?:boolean;color?:string;align?:'left'|'center'|'right'|'justify';font?:'helvetica'|'times'|'courier';dx?:number;dy?:number;width?:number;charSpacing?:number;scale?:number;lineSpacing?:number;/** Letter spacing of single lines (0-based, in the edited text), when only some lines are tracked. */trackedLines?:{line:number;charSpacing:number}[];generation?:number;members?:{paragraph:number;text?:string;width?:number;charSpacing?:number;scale?:number}[]}
+export interface ParagraphEdit {paragraph:number;text?:string;size?:number;bold?:boolean;italic?:boolean;underline?:boolean;color?:string;align?:'left'|'center'|'right'|'justify';font?:'helvetica'|'times'|'courier';/** Points to the right and down, on the unrotated page. */dx?:number;dy?:number;/** Width chosen by the user, along the text; left out, the space grows by itself. */width?:number;/** Height of the box the user drew: text inside it is not reduced. */height?:number;charSpacing?:number;scale?:number;lineSpacing?:number;/** Letter spacing of single lines (0-based, in the edited text), when only some lines are tracked. */trackedLines?:{line:number;charSpacing:number}[];generation?:number;members?:{paragraph:number;text?:string;width?:number;/** Sideways offset inside a box sized by hand, along the text. */dx?:number;align?:'left'|'center'|'right';charSpacing?:number;scale?:number}[]}
 /** Languages of Revisar's synonym and translation dictionaries. */
 export type DictionaryLanguage='pt'|'en'|'es';
 export interface SynonymResult {term:string;lang:DictionaryLanguage;/** Dictionary form found when the word itself is inflected. */base?:string;meanings:{label:string;words:string[]}[]}
@@ -122,6 +122,8 @@ export interface GcpBridge {
  exportSourceImage(id:string,page:string,image:number,save:boolean):Promise<string|null>;
  getFieldFormats(base:string):Promise<Record<string,FieldFormat>>;
  getImageFields(base:string):Promise<string[]>;
+ /** Signature fields that already hold a digital signature. */
+ getSignedFields(base:string):Promise<string[]>;
  setFieldImage(id:string,page:string,field:string):Promise<void>;
  openFormLink(url:string):Promise<void>;
  getComparisonPdf(id:string):Promise<Uint8Array>;
@@ -153,6 +155,7 @@ export interface GcpBridge {
  combineDocuments(ids:string[]):Promise<void>;
  getSourceObjects(id:string,page:string):Promise<SourceObjects>;
  editParagraph(id:string,page:string,edit:ParagraphEdit):Promise<void>;
+ deleteSourceText(id:string,page:string,input:{generation:number;paragraphs:number[]}):Promise<void>;
  moveSourceObjects(id:string,page:string,input:{generation:number;objects:{kind:'text'|'image';index:number}[];dx:number;dy:number}):Promise<void>;
  listFonts():Promise<string[]>;
  copyPages(id:string,pages:number[],cut:boolean,revision:number):Promise<number>;

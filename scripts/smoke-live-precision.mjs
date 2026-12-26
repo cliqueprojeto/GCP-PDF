@@ -18,7 +18,7 @@ try{
  await page.locator('.ribbon-tabs button',{hasText:'Editar'}).first().click();const box=page.locator(`.page-sheet[data-page="1"] [data-source="text:${target.index}"]`);await box.waitFor({timeout:60000});await box.click({position:{x:10,y:8}});
  const editor=page.locator('.source-editor-content');await editor.waitFor();
  const initial=await editor.innerText();check('Título abre sem quebra adicional',!initial.trim().includes('\n'),initial);
- await editor.press('Control+A');await editor.pressSequentially(target.text.trim()+' Pro');
+ await editor.press('ControlOrMeta+A');await editor.pressSequentially(target.text.trim()+' Pro');
  const handle=page.getByRole('slider',{name:'Largura da caixa de texto'});await handle.focus();for(let i=0;i<20;i++)await handle.press('ArrowRight');
  await editor.focus();await page.screenshot({path:'evidence/ui/precision-title-draft.png'});await editor.press('Control+Enter');
  await page.waitForFunction(async revision=>(await window.gcp.getWorkspace()).documents[0].revision>revision,doc.revision,{timeout:60000});await page.waitForTimeout(1200);

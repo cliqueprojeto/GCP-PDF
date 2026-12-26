@@ -37,14 +37,25 @@
 .source-box.image:hover { background: #3ecf6e14; }
 .source-ghost { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0.85; pointer-events: none; box-shadow: 0 6px 18px #0003; }
 .source-box.active { border: 1px solid #4f8cff; }
-.source-grip { position: absolute; left: calc(var(--grip) * -1 - 2px); top: -1px; width: var(--grip); height: var(--grip); display: flex; align-items: center; justify-content: center; background: #4f8cff; color: #0c1930; border-radius: 3px; cursor: move; }
-.source-grip > svg { width: 70%; height: 70%; pointer-events: none; }
+.source-bar { position: absolute; z-index: 10; left: 0; bottom: calc(100% + var(--handle)); display: flex; gap: calc(var(--grip) / 8); white-space: nowrap; line-height: 0; user-select: none; }
+.source-bar.below { bottom: auto; top: calc(100% + var(--handle)); }
+.source-bar button { padding: 0; border: 0; width: var(--grip); height: var(--grip); display: flex; align-items: center; justify-content: center; border-radius: calc(var(--grip) / 5); color: #fff; background: #4f8cff; touch-action: none; }
+.source-bar .source-grip { width: calc(var(--grip) * 1.7); cursor: move; } .source-bar .source-remove { background: #d63a4a; cursor: pointer; }
+.source-bar button > svg { width: calc(var(--grip) * .6); height: calc(var(--grip) * .6); pointer-events: none; }
+/* The frame itself also moves the box. */
+.source-edge { position: absolute; z-index: 8; cursor: move; touch-action: none; } .source-edge.n, .source-edge.s { left: 0; right: 0; height: var(--handle); } .source-edge.e, .source-edge.w { top: 0; bottom: 0; width: var(--handle); }
+.source-edge.n { bottom: 100%; } .source-edge.s { top: 100%; } .source-edge.w { right: 100%; } .source-edge.e { left: 100%; }
+@media (pointer: coarse) { .source-bar { --grip: 34px; } }
+.source-box.text.picked { border: 1.5px solid #4f8cff; background: #4f8cff14; cursor: move; } .source-box.text.moving { z-index: 7; cursor: move; }
 .source-editor { position: absolute; pointer-events: auto; padding: 0 2px; margin: 0; border: none; border-radius: 1px; z-index: 7; white-space: pre-wrap; overflow-wrap: break-word; outline: 1px solid #4f8cff; outline-offset: 1px; box-shadow: 0 0 0 4px #4f8cff22; cursor: text; caret-color: #4f8cff; font-kerning: normal; font-synthesis: none; }
 .source-editor > div { min-height: 1em; }
 .source-editor ::selection { background: #4f8cff55; }
 .page-busy { position: absolute; right: 10px; top: 10px; z-index: 9; display: flex; align-items: center; gap: 6px; padding: 6px 10px; font-size: 11px; background: var(--surface); color: var(--purple); border: 1px solid var(--border); border-radius: 999px; box-shadow: var(--shadow); }
 .tool-hint { display: flex; align-items: center; gap: 10px; padding: 7px 20px; font-size: 11px; background: var(--purple-soft); color: var(--purple); border-bottom: 1px solid var(--border); }
 .tool-hint .text-button { margin-left: auto; }
+.statusbar .tool-hint { order: 1; flex: 0 1 auto; min-width: 0; height: 22px; box-sizing: border-box; padding: 0 12px; gap: 8px; border: 0; border-radius: 999px; font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.statusbar > div:last-child { order: 2; flex: none; } .statusbar > div:first-of-type { flex: none; }
+.statusbar .tool-hint .text-button { flex: none; margin-left: 4px; padding: 0 4px; font-size: 11px; font-weight: 600; }
 .toolbar { overflow-x: auto; overflow-y: hidden; scrollbar-width: none; }
 .toolbar::-webkit-scrollbar { display: none; }
 .toolbar .tool-group { flex-shrink: 0; }
@@ -518,8 +529,17 @@
 .source-editor { overflow:visible; white-space:normal; overflow-wrap:normal; }
 .source-editor-content { outline:none; white-space:pre; overflow-wrap:normal; word-break:normal; min-height:1em; }
 .source-editor-content > div { white-space:pre; min-height:1em; }
-.source-width-handle { position:absolute; right:-5px; top:calc(50% - 7px); width:8px; height:14px; border:1px solid white; background:#4f8cff; cursor:ew-resize; z-index:9; }
-.source-width-handle:focus { outline:2px solid #4f8cff; outline-offset:2px; }
+.source-block-member { position:absolute; width:max-content; box-sizing:border-box; }
+.source-editor-content[data-flowing], .source-editor-content[data-flowing] > div { white-space:pre-wrap; overflow-wrap:break-word; }
+.source-stage { position:absolute; left:0; top:0; width:0; height:0; transform-origin:0 0; }
+.align-guide { position:absolute; z-index:11; background:#e5489b; pointer-events:none; }
+.source-cover { position:absolute; z-index:6; pointer-events:none; }
+.source-handle { position:absolute; width:var(--handle); height:var(--handle); margin:calc(var(--handle) / -2); box-sizing:border-box; border:calc(var(--handle) / 6) solid #fff; border-radius:50%; background:#4f8cff; box-shadow:0 0 0 calc(var(--handle) / 10) #4f8cff; touch-action:none; z-index:9; }
+.source-handle::after { content:""; position:absolute; inset:calc(var(--handle) / -3); }
+.source-handle:focus-visible, .source-bar button:focus-visible { outline:2px solid #4f8cff; outline-offset:2px; }
+.source-handle.nw { left:0; top:0; cursor:nwse-resize; } .source-handle.n { left:50%; top:0; cursor:ns-resize; } .source-handle.ne { left:100%; top:0; cursor:nesw-resize; } .source-handle.e { left:100%; top:50%; cursor:ew-resize; }
+.source-handle.se { left:100%; top:100%; cursor:nwse-resize; } .source-handle.s { left:50%; top:100%; cursor:ns-resize; } .source-handle.sw { left:0; top:100%; cursor:nesw-resize; } .source-handle.w { left:0; top:50%; cursor:ew-resize; }
+@media (pointer: coarse) { .source-handle { --handle:14px; } .source-handle::after { inset:-10px; } }
 .source-editor-hint { position:absolute; top:100%; left:0; padding:3px 6px; background:#eaf2ff; color:#24549b; font:10px/1.4 Inter,sans-serif; white-space:nowrap; pointer-events:none; }
 .source-editor[data-saving] { opacity:.85; }
 /* Comentários (estilo Acrobat) */

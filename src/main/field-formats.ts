@@ -47,3 +47,15 @@ function parse(js: string): FieldFormat | null {
   if (m) return { kind: 'mask', mask: ['99999', '99999-9999', '(99) 99999-9999', '999-99-9999'][Number(m[1])] ?? '' };
   return null;
 }
+
+/** Signature fields that already hold a digital signature. PDF.js reports every signature field as empty, so the
+ * page asks here before offering "Assinar aqui". */
+export async function signedFields(bytes: Uint8Array): Promise<string[]> {
+  const doc = await PDFDocument.load(bytes, { updateMetadata: false, ignoreEncryption: true, parseSpeed: ParseSpeeds.Fastest });
+  return formFields(doc).filter((field) => {
+    const { dict } = field.acroField;
+    // Type and value may sit on a parent of the field.
+    const own = (name: string) => { for (let node: PDFDict | undefined = dict, depth = 0; node && depth < 20; node = node.lookupMaybe(PDFName.of("Parent"), PDFDict), depth++) { const value = node.lookup(PDFName.of(name)); if (value) return value; } return undefined; };
+    return own("FT")?.toString() === "/Sig" && own("V") instanceof PDFDict;
+  }).map((field) => field.getName());
+}

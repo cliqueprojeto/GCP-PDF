@@ -48,6 +48,7 @@ import {
   AlignLeft,
   AlignCenter,
   AlignRight,
+  AlignJustify,
   TextCursorInput,
   CalendarDays,
   SquareCheck,
@@ -676,6 +677,11 @@ export function PropertyBar({
           title={translateUi("Alinhar à direita")}
           onClick={() => actions.formatParagraph({ align: "right" })}
         />
+        <Small
+          icon={<AlignJustify size={15} />}
+          title={translateUi("Justificar")}
+          onClick={() => actions.formatParagraph({ align: "justify" })}
+        />
         <SpacingField title={translateUi("Espaçamento entre linhas (múltiplo do tamanho)")} icon={<ListCollapse size={14} />} step={0.05} min={0.5} max={5} value={p.lineSpacing} placeholder={translateUi("auto")} onApply={(lineSpacing) => actions.formatParagraph({ lineSpacing })} />
         <SpacingField title={translateUi("Espaçamento entre caracteres (pt)")} icon={<span className="spacing-glyph">AV</span>} step={0.1} min={-5} max={50} value={p.tracking ?? 0} onApply={(charSpacing) => actions.formatParagraph({ charSpacing })} />
         <span className="property-hint">{" "}{translateUi("Edite o texto na página · Ctrl+Enter aplica · Esc cancela · arraste o ícone para mover")}{" "}</span>
@@ -789,6 +795,12 @@ export function PropertyBar({
             title={translateUi("Alinhar à direita")}
             active={style.align === "right"}
             onClick={() => actions.restyle({ align: "right" })}
+          />
+          <Small
+            icon={<AlignJustify size={15} />}
+            title={translateUi("Justificar")}
+            active={style.align === "justify"}
+            onClick={() => actions.restyle({ align: "justify" })}
           />
           <span className="property-label">{translateUi("Cor")}</span>
           <Swatches

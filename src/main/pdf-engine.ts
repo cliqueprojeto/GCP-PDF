@@ -4,6 +4,7 @@ import path from 'node:path';
 import fontkit from '@pdf-lib/fontkit';
 import { PDFDocument, PDFContentStream, PDFRef, PDFName, PDFDict, PDFArray, PDFHexString, PDFString, PDFNumber, PDFTextField, PDFCheckBox, PDFRadioGroup, PDFDropdown, PDFOptionList, degrees, rgb, PDFPage, type PDFFont, LineCapStyle, ParseSpeeds, StandardFonts } from 'pdf-lib';
 import type { PageObject, PageRef } from '../shared/types';
+import {wrapLine} from '../shared/reflow';
 import {measureLabel, objectBounds, shapePath } from '../shared/geometry';
 
 /** Page-structure edits used by the engine tests and by materialization. */
@@ -227,9 +228,15 @@ async function drawObjects(doc: PDFDocument, page: PDFPage, objects: PageObject[
     switch (o.kind) {
       case 'text': {
         const lines = o.text.split(/\r?\n/), font = await objectFont(doc, fonts, o, lines, fontFile), ascent = font.heightAtSize(o.size, { descender: false }), lineHeight = o.size * 1.2;
-        lines.forEach((line, index) => {
-          const width = font.widthOfTextAtSize(line, o.size), lx = o.align === 'center' ? (o.width - width) / 2 : o.align === 'right' ? o.width - width : 0;
-          page.drawText(line, { ...at(turn(o.x, o.y, lx, ascent + index * lineHeight, o.rotation)), size: o.size, font, color: color(o.color), rotate: degrees(-o.rotation) });
+        // The box wraps the text on the page, so the saved PDF breaks its lines at the same width.
+        const measure = (text: string) => font.widthOfTextAtSize(text, o.size), draw = (text: string, lx: number, index: number) => page.drawText(text, { ...at(turn(o.x, o.y, lx, ascent + index * lineHeight, o.rotation)), size: o.size, font, color: color(o.color), rotate: degrees(-o.rotation) });
+        lines.flatMap(line => wrapLine(line, o.width, measure)).forEach(({ text, end }, index) => {
+          const words = text.trim().split(/\s+/), spare = o.width - measure(text);
+          if (o.align === 'justify' && !end && words.length > 1) {
+            const gap = (o.width - words.reduce((sum, word) => sum + measure(word), 0)) / (words.length - 1);
+            // Each word keeps a space, so the text is still found and copied as a sentence.
+            let lx = 0; words.forEach((word, i) => { draw(i < words.length - 1 ? word + ' ' : word, lx, index); lx += measure(word) + gap; });
+          } else draw(text, o.align === 'center' ? spare / 2 : o.align === 'right' ? spare : 0, index);
         });
         break;
       }

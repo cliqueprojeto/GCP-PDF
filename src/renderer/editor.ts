@@ -25,7 +25,7 @@ export interface Style {
   textColor: string;
   bold: boolean;
   italic: boolean;
-  align: "left" | "center" | "right";
+  align: "left" | "center" | "right" | "justify";
 }
 export const DEFAULT_STYLE: Style = {
   stroke: "#e5484d",

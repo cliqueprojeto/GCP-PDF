@@ -26,12 +26,13 @@ import {convertPdf,extractDocumentText,pagesWithoutText,renderPdfPage,renderPdfP
 import type {OcrRuns} from './word-layout';
 import {ocrRuns,type OcrLine} from './ocr-layout';
 import {readMetadata,documentStats} from './review';
-import {fieldFormats,imageFields} from './field-formats';
+import {fieldFormats,imageFields,signedFields} from './field-formats';
 import {headings} from './review';
 import {UPDATE_REPOSITORY,checkForUpdate,due,installUpdate} from './updates';
 import {addOcrTextLayer,combineSelections} from './pdf-engine';
 import {requestAnswer,listModels,probeModel,freeCandidates,paidCandidate} from './ai';
 import {PdfCraftSession} from './pdfcraft-session';
+import {anchorOf,bottomRoom,sideRoom,type Box,type Scene} from './text-fit';
 import {EditorBlockReader} from './editor-blocks';
 import {Dictionaries} from './dictionary';
 import {analyzeEpub,toEpub} from './epub';
@@ -292,6 +293,13 @@ async function openPaths(view:View,paths?:string[]){
 function engineRect(size:{width:number;height:number;rotation:number},[x0,y0,x1,y1]:[number,number,number,number]):Rect{const a=toPage(x0,y0,size,size.rotation,1),b=toPage(x1,y1,size,size.rotation,1);return {x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),width:Math.abs(b.x-a.x),height:Math.abs(b.y-a.y)};}
 /** Turns an unrotated page offset into the engine's displayed offset (right/down positive). */
 function engineOffset(rotation:number,dx:number,dy:number){switch(rotation){case 90:return {dx:-dy,dy:dx};case 180:return {dx:-dx,dy:-dy};case 270:return {dx:dy,dy:-dx};default:return {dx,dy};}}
+/** Free space of a page for an edit, read again when the editor did not list the page first. */
+async function pageScene(base:string,src:number,rotation:number):Promise<Scene>{
+ await editorBlockReader.read(store.base(base),src,[],rotation);
+ const scene=editorBlockReader.scene(src,rotation);
+ if(!scene)throw new Error('Não foi possível ler o espaço da página. O PDF foi preservado.');
+ return scene;
+}
 async function engineEdit(view:View,id:string,page:string,run:(base:string,bytes:()=>Uint8Array,src:number,rotation:number)=>Promise<Uint8Array>){
  const ref=pageRef(view,id,page),revision=store.get(id).revision,size=store.baseInfo(ref.base).pages[ref.src]!;
  const bytes=await run(ref.base,()=>store.base(ref.base),ref.src,size.rotation);
@@ -436,6 +444,7 @@ function registerIpc(){
    return count;
   },
   getImageFields:(view,id:string)=>{if(!view.ids.some(doc=>store.get(doc).model.pages.some(page=>page.base===id)))throw new Error('Esta versão do documento não pertence a esta janela.');return imageFields(store.base(id));},
+  getSignedFields:(view,id:string)=>{if(!view.ids.some(doc=>store.get(doc).model.pages.some(page=>page.base===id)))throw new Error('Esta versão do documento não pertence a esta janela.');return signedFields(store.base(id));},
   /** Image field: the user picks a picture and it is shown in the field (Acrobat's "Importar ícone"). */
   setFieldImage:async(view,id,page:string,field:string)=>{
    if(typeof field!=='string'||!field)throw new Error('Campo inválido.');
@@ -560,6 +569,15 @@ function registerIpc(){
    const faces=await Promise.all(found.paragraphs.map(p=>faceForPostscript(p.font,fontCache()).catch(()=>undefined)));
    const paragraphs=found.paragraphs.map((p,i)=>({index:p.index,text:p.text,rect:engineRect(size,p.rect),size:p.size,font:p.font.replace(/^[A-Z]{6}\+/,''),family:faces[i]?.legacy,bold:/bold|black|heavy|semibold|demi/i.test(p.font),italic:/italic|oblique/i.test(p.font),color:'#000000'}));
    const blocks=await editorBlockReader.read(store.base(ref.base),ref.src,paragraphs,size.rotation);
+   // Each text tells the editor how far it may grow before it meets something else.
+   const scene=editorBlockReader.scene(ref.src,size.rotation),boxOf=(index:number)=>found.paragraphs.find(p=>p.index===index)!.rect;
+   if(scene)for(const block of blocks){
+    const parts=block.members??[block],own=new Set(parts.map(p=>p.index)),boxes=parts.map(p=>boxOf(p.index));
+    const others=[...found.paragraphs.filter(p=>!own.has(p.index)),...found.images].map(o=>o.rect),whole=boxes.reduce<Box>((a,b)=>[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.max(a[2],b[2]),Math.max(a[3],b[3])],boxes[0]!);
+    const place=(box:Box,around:Box[]):{room:Rect;anchor:'left'|'center'|'right'}=>{const side=sideRoom(box,around,scene);return {room:engineRect(size,[side.left,box[1],side.right,bottomRoom(box,box[0],box[2],around,scene)]),anchor:anchorOf(box,boxes,scene)};};
+    if(block.members)block.members=parts.map((p,i)=>({...p,...place(boxes[i]!,[...others,...boxes.filter((_,j)=>j!==i)])}));
+    Object.assign(block,place(whole,others));
+   }
    return {generation:found.generation,images:found.images.map(image=>({index:image.index,rect:engineRect(size,image.rect)})),paragraphs:blocks,spacing:editorBlockReader.spacing(ref.src,size.rotation)};
   },
   editParagraph:(view,id,page:string,edit:ParagraphEdit)=>{
@@ -569,8 +587,17 @@ function registerIpc(){
    const spacing=(v:{charSpacing?:number;scale?:number})=>(v.charSpacing===undefined||(Number.isFinite(v.charSpacing)&&Math.abs(v.charSpacing)<200))&&(v.scale===undefined||(Number.isFinite(v.scale)&&v.scale>.1&&v.scale<10));
    if(edit.trackedLines!==undefined&&(!Array.isArray(edit.trackedLines)||edit.trackedLines.length>500||edit.trackedLines.some(l=>!Number.isSafeInteger(l?.line)||l.line<0||!(Number.isFinite(l.charSpacing)&&Math.abs(l.charSpacing)<200))))throw new Error('Espaçamento de linhas inválido.');
    if(!spacing(edit)||(edit.lineSpacing!==undefined&&!(Number.isFinite(edit.lineSpacing)&&edit.lineSpacing>=.5&&edit.lineSpacing<=5))||(Array.isArray(edit.members)&&edit.members.some(m=>!spacing(m))))throw new Error('Espaçamento de texto inválido.');
-   if(edit.members!==undefined&&(!Array.isArray(edit.members)||edit.members.length<2||edit.members.length>1000||!Number.isSafeInteger(edit.generation)||new Set(edit.members.map(m=>m.paragraph)).size!==edit.members.length||edit.members.some(m=>!Number.isSafeInteger(m.paragraph)||m.paragraph<0||(m.text!==undefined&&(typeof m.text!=='string'||m.text.length>50_000))||(m.width!==undefined&&!(Number.isFinite(m.width)&&m.width>1&&m.width<20_000)))))throw new Error('Bloco de texto inválido.');
-   return engineEdit(view,id,page,(base,bytes,src,rotation)=>{const offset=edit.dx!==undefined||edit.dy!==undefined?engineOffset(rotation,edit.dx??0,edit.dy??0):undefined;return engine.editParagraph(base,bytes,src,{...edit,...(offset?{dx:offset.dx,dy:-offset.dy}:{})});});
+   if(edit.members!==undefined&&(!Array.isArray(edit.members)||edit.members.length<1||edit.members.length>1000||!Number.isSafeInteger(edit.generation)||new Set(edit.members.map(m=>m.paragraph)).size!==edit.members.length||edit.members.some(m=>!Number.isSafeInteger(m.paragraph)||m.paragraph<0||(m.text!==undefined&&(typeof m.text!=='string'||m.text.length>50_000))||(m.width!==undefined&&!(Number.isFinite(m.width)&&m.width>1&&m.width<20_000))||(m.dx!==undefined&&!(Number.isFinite(m.dx)&&Math.abs(m.dx)<20_000))||(m.align!==undefined&&!['left','center','right'].includes(m.align)))))throw new Error('Bloco de texto inválido.');
+   for(const value of [edit.dx,edit.dy])if(value!==undefined&&!(Number.isFinite(value)&&Math.abs(value)<20_000))throw new Error('Posição de parágrafo inválida.');
+   if(edit.height!==undefined&&!(Number.isFinite(edit.height)&&edit.height>0&&edit.height<20_000))throw new Error('Altura de parágrafo inválida.');
+   return engineEdit(view,id,page,async(base,bytes,src,rotation)=>{
+    const {dx=0,dy=0}=edit,offset=engineOffset(rotation,dx,dy);
+    return engine.editParagraph(base,bytes,src,{...edit,dx:offset.dx,dy:offset.dy},{scene:await pageScene(base,src,rotation),rotation,onCrowded:()=>action(view,'notice:O texto foi aplicado, mas ficou maior que o espaço livre e encosta em outro conteúdo. Mova o bloco, ajuste a caixa ou use Desfazer.')});
+   });
+  },
+  deleteSourceText:(view,id,page:string,input:{generation:number;paragraphs:number[]})=>{
+   if(!input||!Number.isSafeInteger(input.generation)||!Array.isArray(input.paragraphs)||!input.paragraphs.length||input.paragraphs.length>1000||new Set(input.paragraphs).size!==input.paragraphs.length||!input.paragraphs.every(p=>Number.isSafeInteger(p)&&p>=0))throw new Error('Escolha o texto que quer excluir.');
+   return engineEdit(view,id,page,(base,bytes,src)=>engine.removeText(base,bytes,src,{generation:input.generation,paragraphs:input.paragraphs}));
   },
   moveSourceObjects:(view,id,page:string,input)=>{
    if(!input||!Array.isArray(input.objects)||!input.objects.length||![input.dx,input.dy].every(Number.isFinite))throw new Error('Seleção inválida para mover.');

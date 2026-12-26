@@ -33,16 +33,26 @@ test('new signature is checked from final bytes and source protection survives s
   assert.equal((await validateNewSignature(bytes,{signatures:[previous]},{signatures:[previous,...signatureList(checked.result)]},signed.result.produced)).field,result.field,'a pre-existing invalid signature cannot mask the new signature');
   await assert.rejects(validateNewSignature(bytes,signed.result.before,{signatures:[{field:result.field,status:'invalid'}]},signed.result.produced),/não passou/);
   await assert.rejects(validateNewSignature(bytes,signed.result.before,{signatures:[]},signed.result.produced),/identificar/);
+  const {signedFields}=await import('../src/main/field-formats');
+  assert.deepEqual(await signedFields(bytes),[result.field],'um campo assinado não oferece "Assinar aqui"');
+  const empty=await engine.onCopy(await blank(),async({doc,output,call})=>{await call('form_add_field',{doc,page:1,type:'signature',rect:[40,200,240,260]});await call('doc_save',{doc,path:output});});
+  assert.deepEqual(await signedFields(empty.bytes!),[],'um campo vazio continua oferecendo');
   const tampered=new Uint8Array(bytes);tampered[7]=tampered[7]===0x37?0x36:0x37;
   const invalid=await engine.onCopy(tampered,async({doc,call})=>call('sign_list',{doc}));
   assert.equal(signatureList(invalid.result)[0]?.status,'invalid','altering a covered header byte breaks real cryptography');
   await assert.rejects(validateNewSignature(tampered,signed.result.before,invalid.result,signed.result.produced),/não passou/);
+  // Blocks and removals go through a copy, which a signed file only accepts as appended changes.
+  const seen=await engine.objects('assinado',()=>bytes,0),index=seen.paragraphs[0]!.index,space={scene:{width:600,height:800,walls:[],cells:[]},rotation:0};
+  const block=await engine.editParagraph('assinado',()=>bytes,0,{paragraph:index,generation:seen.generation,members:[{paragraph:index,text:'Texto em bloco'}]},space);
+  assert.equal((await engine.objects('bloco',()=>block,0)).paragraphs[0]?.text,'Texto em bloco');
+  const without=await engine.removeText('assinado',()=>bytes,0,{generation:seen.generation,paragraphs:[index]});
+  assert.ok(!(await engine.objects('vazio',()=>without,0)).paragraphs.some(p=>p.text==='Texto original'));
   const original=path.join(folder,'original.pdf'),copy=path.join(folder,'copia.pdf');await writeFile(original,bytes);
   const store=new DocumentStore(),id=await store.add(bytes,'original.pdf',original);
   assert.ok(store.signed(id));assert.deepEqual(await store.materialize(id),bytes);
   const base=store.info(id).pages[0]!.base,paragraphs=await engine.objects(base,()=>store.base(base),0);
   assert.equal(paragraphs.paragraphs[0]?.text,'Texto original');
-  const edited=await engine.editParagraph(base,()=>store.base(base),0,{paragraph:paragraphs.paragraphs[0]!.index,text:'Texto editado'});
+  const edited=await engine.editParagraph(base,()=>store.base(base),0,{paragraph:paragraphs.paragraphs[0]!.index,text:'Texto editado'},{scene:{width:600,height:800,walls:[],cells:[]},rotation:0});
   await store.swapBase(id,base,edited,0);
   assert.ok(store.unchanged(id),'current base equality does not mean the original on disk is unchanged');
   assert.ok(store.signed(id));assert.equal(store.signedSourcePath(id),original);assert.notEqual(store.get(id).revision,store.get(id).savedRevision);

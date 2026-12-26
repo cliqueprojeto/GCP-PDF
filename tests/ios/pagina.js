@@ -61,8 +61,10 @@ await check('editar texto na interface', async () => {
   const before = (await current()).revision;
   click('.ribbon-tabs button', 'Editar');
   const box = await until(() => [...document.querySelectorAll('.page-sheet .source-box.text')][1], 'parágrafos editáveis');
-  const r = box.getBoundingClientRect(), at = {bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, pointerId: 1, pointerType: 'mouse', isPrimary: true, button: 0, buttons: 1};
-  box.dispatchEvent(new PointerEvent('pointerdown', at)); box.dispatchEvent(new PointerEvent('pointerup', {...at, buttons: 0})); box.dispatchEvent(new MouseEvent('click', at)); 
+  // A tap as the system delivers it: the finger down and up, then the mouse events that follow a touch.
+  const r = box.getBoundingClientRect(), at = {bubbles: true, cancelable: true, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, button: 0}, finger = {...at, pointerId: 41, pointerType: 'touch', isPrimary: true};
+  box.dispatchEvent(new PointerEvent('pointerdown', {...finger, buttons: 1})); await wait(60); box.dispatchEvent(new PointerEvent('pointerup', {...finger, buttons: 0}));
+  for (const type of ['mousedown', 'mouseup', 'click']) (document.elementFromPoint(at.clientX, at.clientY) ?? box).dispatchEvent(new MouseEvent(type, at));
   // Large screens edit on the page; phones and narrow windows open a sheet with the text.
   const editor = await until(() => document.querySelector('.m-text-sheet textarea, .source-editor-content'), 'editor de parágrafo', 10000);
   if (editor.tagName === 'TEXTAREA') {

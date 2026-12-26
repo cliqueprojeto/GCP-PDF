@@ -135,7 +135,7 @@ function ObjectView({ o, editing, onCommitText }: { o: PageObject; editing: bool
         spellCheck={false}
         onPointerDown={editing ? (e) => e.stopPropagation() : undefined}
         onKeyDown={(e) => { if (e.key === "Escape" || (e.key === "Enter" && e.ctrlKey)) (e.target as HTMLElement).blur(); e.stopPropagation(); }}
-        onBlur={(e) => onCommitText(e.currentTarget.innerText.replace(/\n$/, ""), e.currentTarget.offsetHeight)}
+        onBlur={(e) => { if (document.activeElement !== e.currentTarget) onCommitText(e.currentTarget.innerText.replace(/\n$/, ""), e.currentTarget.offsetHeight); }}
       >
         {o.text}
       </div>
@@ -194,6 +194,8 @@ export function PageView(props: Props) {
   const [pickedText, setPickedText] = useState<number | null>(null), pickAt = useRef<Point | null>(null), [textMenu, setTextMenu] = useState<{ x: number; y: number; index: number } | null>(null);
   const hold = useRef<{ x: number; y: number; timer: ReturnType<typeof setTimeout>; edit: () => void } | null>(null), carrying = useRef(false);
   carrying.current = drag?.kind === "source";
+  // A drag belongs to the finger or mouse that began it: a second finger, a palm or a resting cursor takes no part.
+  const owner = useRef<number | null>(null), stranger = (e: React.PointerEvent) => !!(drag || hold.current) && owner.current !== null && e.pointerId !== owner.current;
   useEffect(() => {
     setDropped(null); setTextMenu(null);
     const at = pickAt.current; pickAt.current = null;
@@ -585,6 +587,7 @@ export function PageView(props: Props) {
     return across ? { dx: to.dx, dy: 0, guides: { x: to.guides.x } } : { dx: 0, dy: to.dy, guides: { y: to.guides.y } };
   }
   function onPointerMove(e: React.PointerEvent) {
+    if (stranger(e)) return;
     if (!drag && outer.current) { const link = linkUnder(e); outer.current.style.cursor = link ? "pointer" : ""; outer.current.title = link ? (link.url ? link.url.replace(/^mailto:/, "") : `${translateUi("Ir para a página")} ${link.page! + 1}`) : ""; }
     if (tool.kind === "sign-place") { setGhost(pagePoint(e)); return; }
     if (hold.current && Math.hypot(e.clientX - hold.current.x, e.clientY - hold.current.y) > 9) { clearTimeout(hold.current.timer); hold.current = null; }
@@ -624,6 +627,7 @@ export function PageView(props: Props) {
   }
   function onPointerUp(e: React.PointerEvent) {
     textLayer.current?.classList.remove("selecting");
+    if (stranger(e)) return;
     if (hold.current) { const tap = hold.current; hold.current = null; clearTimeout(tap.timer); e.preventDefault(); tap.edit(); return; }
     if (!drag) return;
     outer.current?.releasePointerCapture(e.pointerId);
@@ -724,7 +728,8 @@ export function PageView(props: Props) {
       onPointerUp={onPointerUp}
       onClick={onLinkClick}
       // A touch that turns into scrolling or zooming the page ends any drag the finger had started.
-      onPointerCancel={() => { if (hold.current) { clearTimeout(hold.current.timer); hold.current = null; } setDrag(null); }}
+      onPointerDownCapture={(e) => { if (!drag && !hold.current) owner.current = e.pointerId; }}
+      onPointerCancel={(e) => { if (stranger(e)) return; if (hold.current) { clearTimeout(hold.current.timer); hold.current = null; } setDrag(null); }}
       onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
     >

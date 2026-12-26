@@ -22,3 +22,5 @@ Escreva aqui embaixo:
 - Conversão para PowerPoint: códigos de barras, linhas de corte e quadros arredondados são mantidos; rótulo e valor ficam em linhas separadas, como no PDF.
 - Celular: a página aberta aparece inteira na largura da tela mesmo quando o PDF tem páginas deitadas, e o botão Aplicar da edição de texto ocupa a linha toda.
 - Mac: as teclas Home, End, Page Up e Page Down não tiram mais a página do lugar durante a edição de um texto.
+- Arrastar um elemento obedece só ao dedo ou mouse que começou o movimento: um segundo toque não leva mais o texto para outro lugar.
+- Trocar de janela no meio da edição não aplica nem fecha mais o texto: ele continua aberto na volta.
